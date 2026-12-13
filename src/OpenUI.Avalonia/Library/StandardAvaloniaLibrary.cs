@@ -52,7 +52,8 @@ public static class StandardAvaloniaLibrary
             .Component("AccordionItem", c => c
                 .Prop("value", PropKind.String, required: true)
                 .Prop("trigger", PropKind.String, required: true)
-                .Prop("content", PropKind.ComponentArray, required: true))
+                .Prop("content", PropKind.ComponentArray, required: true)
+                .Prop("isFolded", PropKind.Boolean))
             .Component("SectionBlock", c => c
                 .Prop("sections", PropKind.ComponentArray, required: true))
             .Component("SectionItem", c => c

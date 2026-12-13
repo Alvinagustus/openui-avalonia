@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -8,6 +9,17 @@ using OpenUI.Lang.Runtime;
 using OpenUI.Lang.Values;
 
 namespace OpenUI.Avalonia.Adapters;
+
+internal sealed class FieldBindingState
+{
+    public required OpenUIRuntime Runtime { get; set; }
+    public string? StatementId { get; set; }
+    public string? FormName { get; set; }
+    public string FieldName { get; set; } = string.Empty;
+    public string? BoundState { get; set; }
+    public string ItemValue { get; set; } = string.Empty;
+    public bool IsUpdating { get; set; }
+}
 
 internal sealed class SliderAdapter : IComponentAdapter
 {
@@ -80,6 +92,7 @@ internal sealed class SliderAdapter : IComponentAdapter
         state.LabelText.Foreground = ctx.Theme.TextSecondary;
         state.LabelText.IsVisible = !string.IsNullOrWhiteSpace(labelStr);
         state.ValueText.Foreground = ctx.Theme.TextPrimary;
+        AutomationProperties.SetName(state.Slider, string.IsNullOrWhiteSpace(labelStr) ? (string.IsNullOrWhiteSpace(state.FieldName) ? "Slider" : state.FieldName) : labelStr);
 
         double? target = null;
         if (node.Props.TryGetValue("value", out var vp) && vp is OpenUIBinding binding)
@@ -167,28 +180,43 @@ internal sealed class RadioGroupAdapter : IComponentAdapter
             var display = string.IsNullOrWhiteSpace(desc) ? lbl : $"{lbl} — {desc}";
 
             RadioButton rb;
-            if (i < panel.Children.Count && panel.Children[i] is RadioButton existing)
+            FieldBindingState state;
+            if (i < panel.Children.Count && panel.Children[i] is RadioButton existing && existing.Tag is FieldBindingState existingState)
             {
                 rb = existing;
+                state = existingState;
             }
             else
             {
-                rb = new RadioButton { GroupName = groupKey, FontSize = 13 };
+                state = new FieldBindingState { Runtime = ctx.Runtime };
+                rb = new RadioButton { GroupName = groupKey, FontSize = 13, Tag = state };
                 rb.IsCheckedChanged += (_, _) =>
                 {
-                    if (rb.IsChecked != true) return;
-                    if (rb.Tag is not ValueTuple<OpenUIRuntime, string?, string?, string, string?, string, bool> tag || tag.Item7) return;
-                    var (rt, stmtId, formName, field, bs, itemVal, _) = tag;
-                    rt.SetFieldValue(stmtId, formName, field, "radiogroup", bs, new OpenUIString(itemVal));
+                    if (rb.IsChecked != true || state.IsUpdating) return;
+                    state.Runtime.SetFieldValue(state.StatementId, state.FormName, state.FieldName, "radiogroup", state.BoundState, new OpenUIString(state.ItemValue));
                 };
                 panel.Children.Add(rb);
             }
 
-            rb.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, name, boundState, val, true);
-            rb.Content = display;
-            rb.Foreground = ctx.Theme.TextPrimary;
-            rb.IsChecked = string.Equals(selectedValue, val, StringComparison.Ordinal);
-            rb.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, name, boundState, val, false);
+            state.Runtime = ctx.Runtime;
+            state.StatementId = node.StatementId;
+            state.FormName = ctx.CurrentFormName;
+            state.FieldName = name;
+            state.BoundState = boundState;
+            state.ItemValue = val;
+            state.IsUpdating = true;
+            try
+            {
+                rb.GroupName = groupKey;
+                rb.Content = display;
+                rb.Foreground = ctx.Theme.TextPrimary;
+                AutomationProperties.SetName(rb, display);
+                rb.IsChecked = string.Equals(selectedValue, val, StringComparison.Ordinal);
+            }
+            finally
+            {
+                state.IsUpdating = false;
+            }
         }
     }
 }
@@ -220,24 +248,25 @@ internal sealed class CheckBoxItemAdapter : IComponentAdapter
 
     public Control Create(OpenUIComponent node, RenderContext ctx)
     {
-        var cb = new CheckBox { FontSize = 13 };
+        var state = new FieldBindingState { Runtime = ctx.Runtime };
+        var cb = new CheckBox { FontSize = 13, Tag = state };
         cb.IsCheckedChanged += (_, _) =>
         {
-            if (cb.Tag is not ValueTuple<OpenUIRuntime, string?, string?, string, string?, bool> tag || tag.Item6) return;
-            var (rt, stmtId, formName, field, bs, _) = tag;
-            rt.SetFieldValue(stmtId, formName, field, "checkbox", bs, OpenUIBool.From(cb.IsChecked == true));
+            if (state.IsUpdating) return;
+            state.Runtime.SetFieldValue(state.StatementId, state.FormName, state.FieldName, "checkbox", state.BoundState, OpenUIBool.From(cb.IsChecked == true));
         };
         return cb;
     }
 
     public void Update(Control control, OpenUIComponent node, RenderContext ctx)
     {
-        if (control is not CheckBox cb) return;
+        if (control is not CheckBox cb || cb.Tag is not FieldBindingState state) return;
         var field = node.GetString("name");
         var label = node.GetString("label");
         var desc = node.GetString("description");
         cb.Content = string.IsNullOrWhiteSpace(desc) ? label : $"{label} — {desc}";
         cb.Foreground = ctx.Theme.TextPrimary;
+        AutomationProperties.SetName(cb, label);
 
         string? boundState = null;
         bool val;
@@ -252,9 +281,14 @@ internal sealed class CheckBoxItemAdapter : IComponentAdapter
             val = stored != null ? stored.ToBoolean() : node.GetBool("checked", node.GetBool("defaultChecked", false));
         }
 
-        cb.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, true);
-        cb.IsChecked = val;
-        cb.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, false);
+        state.Runtime = ctx.Runtime;
+        state.StatementId = node.StatementId;
+        state.FormName = ctx.CurrentFormName;
+        state.FieldName = field;
+        state.BoundState = boundState;
+        state.IsUpdating = true;
+        try { cb.IsChecked = val; }
+        finally { state.IsUpdating = false; }
     }
 }
 
@@ -278,19 +312,19 @@ internal sealed class SwitchItemAdapter : IComponentAdapter
 
     public Control Create(OpenUIComponent node, RenderContext ctx)
     {
-        var sw = new ToggleSwitch { FontSize = 13 };
+        var state = new FieldBindingState { Runtime = ctx.Runtime };
+        var sw = new ToggleSwitch { FontSize = 13, Tag = state };
         sw.IsCheckedChanged += (_, _) =>
         {
-            if (sw.Tag is not ValueTuple<OpenUIRuntime, string?, string?, string, string?, bool> tag || tag.Item6) return;
-            var (rt, stmtId, formName, field, bs, _) = tag;
-            rt.SetFieldValue(stmtId, formName, field, "toggle", bs, OpenUIBool.From(sw.IsChecked == true));
+            if (state.IsUpdating) return;
+            state.Runtime.SetFieldValue(state.StatementId, state.FormName, state.FieldName, "toggle", state.BoundState, OpenUIBool.From(sw.IsChecked == true));
         };
         return sw;
     }
 
     public void Update(Control control, OpenUIComponent node, RenderContext ctx)
     {
-        if (control is not ToggleSwitch sw) return;
+        if (control is not ToggleSwitch sw || sw.Tag is not FieldBindingState state) return;
         var field = node.GetString("name");
         var label = node.GetString("label");
         var desc = node.GetString("description");
@@ -298,6 +332,7 @@ internal sealed class SwitchItemAdapter : IComponentAdapter
         sw.OnContent = text;
         sw.OffContent = text;
         sw.Foreground = ctx.Theme.TextPrimary;
+        AutomationProperties.SetName(sw, label);
 
         string? boundState = null;
         bool val;
@@ -312,9 +347,14 @@ internal sealed class SwitchItemAdapter : IComponentAdapter
             val = stored != null ? stored.ToBoolean() : node.GetBool("checked", node.GetBool("defaultChecked", false));
         }
 
-        sw.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, true);
-        sw.IsChecked = val;
-        sw.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, false);
+        state.Runtime = ctx.Runtime;
+        state.StatementId = node.StatementId;
+        state.FormName = ctx.CurrentFormName;
+        state.FieldName = field;
+        state.BoundState = boundState;
+        state.IsUpdating = true;
+        try { sw.IsChecked = val; }
+        finally { state.IsUpdating = false; }
     }
 }
 
@@ -325,15 +365,15 @@ internal sealed class DatePickerAdapter : IComponentAdapter
     public Control Create(OpenUIComponent node, RenderContext ctx)
     {
         var label = new TextBlock { FontSize = 12.5, FontWeight = FontWeight.Medium, IsVisible = false };
-        var picker = new CalendarDatePicker { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var state = new FieldBindingState { Runtime = ctx.Runtime };
+        var picker = new CalendarDatePicker { HorizontalAlignment = HorizontalAlignment.Stretch, Tag = state };
         var stack = new StackPanel { Spacing = 4, Children = { label, picker } };
 
         picker.SelectedDateChanged += (_, _) =>
         {
-            if (picker.Tag is not ValueTuple<OpenUIRuntime, string?, string?, string, string?, bool> tag || tag.Item6) return;
-            var (rt, stmtId, formName, field, bs, _) = tag;
+            if (state.IsUpdating) return;
             var iso = picker.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
-            rt.SetFieldValue(stmtId, formName, field, "datepicker", bs, new OpenUIString(iso));
+            state.Runtime.SetFieldValue(state.StatementId, state.FormName, state.FieldName, "datepicker", state.BoundState, new OpenUIString(iso));
         };
 
         return stack;
@@ -350,9 +390,11 @@ internal sealed class DatePickerAdapter : IComponentAdapter
             lbl.IsVisible = !string.IsNullOrWhiteSpace(lStr);
         }
 
-        if (stack.Children[1] is not CalendarDatePicker picker) return;
+        if (stack.Children[1] is not CalendarDatePicker picker || picker.Tag is not FieldBindingState state) return;
         var field = node.GetString("name");
         picker.Watermark = node.GetString("placeholder", "Select date...");
+        var accName = node.GetString("label");
+        AutomationProperties.SetName(picker, string.IsNullOrWhiteSpace(accName) ? (string.IsNullOrWhiteSpace(field) ? "Date" : field) : accName);
 
         string? boundState = null;
         string rawDate;
@@ -367,11 +409,22 @@ internal sealed class DatePickerAdapter : IComponentAdapter
             rawDate = stored != null ? stored.ToDisplayString() : node.GetString("value");
         }
 
-        picker.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, true);
-        if (DateTime.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
-            picker.SelectedDate = dt;
-        else if (string.IsNullOrWhiteSpace(rawDate))
-            picker.SelectedDate = null;
-        picker.Tag = (ctx.Runtime, node.StatementId, ctx.CurrentFormName, field, boundState, false);
+        state.Runtime = ctx.Runtime;
+        state.StatementId = node.StatementId;
+        state.FormName = ctx.CurrentFormName;
+        state.FieldName = field;
+        state.BoundState = boundState;
+        state.IsUpdating = true;
+        try
+        {
+            if (DateTime.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+                picker.SelectedDate = dt;
+            else if (string.IsNullOrWhiteSpace(rawDate))
+                picker.SelectedDate = null;
+        }
+        finally
+        {
+            state.IsUpdating = false;
+        }
     }
 }

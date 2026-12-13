@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -207,7 +208,9 @@ internal sealed class TagBlockAdapter : IComponentAdapter
         {
             var text = item is OpenUIComponent c ? c.GetString("text") : item.ToDisplayString();
             var variant = item is OpenUIComponent vc ? vc.GetString("variant", "neutral") : "neutral";
-            var (bg, fg, border) = TagStyleHelper.Resolve(variant, ctx.Theme);
+            var (bg, border, fg) = variant.Equals("neutral", StringComparison.OrdinalIgnoreCase) || variant.Equals("default", StringComparison.OrdinalIgnoreCase)
+                ? (ctx.Theme.SunkBackground, ctx.Theme.BorderBrush, ctx.Theme.TextSecondary)
+                : ctx.Theme.Semantic(variant);
             wrap.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(999),
@@ -220,19 +223,6 @@ internal sealed class TagBlockAdapter : IComponentAdapter
             });
         }
     }
-}
-
-internal static class TagStyleHelper
-{
-    public static (IBrush Bg, IBrush Fg, IBrush Border) Resolve(string variant, Styling.OpenUITheme theme) => variant.ToLowerInvariant() switch
-    {
-        "info" => (theme.InfoBg, theme.InfoText, theme.InfoBorder),
-        "success" => (theme.SuccessBg, theme.SuccessText, theme.SuccessBorder),
-        "warning" => (theme.WarningBg, theme.WarningText, theme.WarningBorder),
-        "danger" or "error" => (theme.DangerBg, theme.DangerText, theme.DangerBorder),
-        "accent" => (theme.InfoBg, theme.Accent, theme.Accent),
-        _ => (theme.SunkBackground, theme.TextSecondary, theme.BorderBrush)
-    };
 }
 
 internal sealed class ListBlockAdapter : IComponentAdapter
@@ -271,7 +261,7 @@ internal sealed class ListItemAdapter : IComponentAdapter
         {
             if (btn.Tag is not (RenderContext curCtx, OpenUIComponent curNode)) return;
             if (curNode.Props.TryGetValue("action", out var act) && act is OpenUIActionList list)
-                await curCtx.Runtime.ExecuteActionsAsync(list.Actions, curCtx.CurrentFormName);
+                await ActionDispatchHelper.SafeExecuteAsync(curCtx, list.Actions);
         };
 
         var grid = new Grid
@@ -465,10 +455,11 @@ internal sealed class AvatarAdapter : IComponentAdapter
         b.CornerRadius = new CornerRadius(size / 2);
         b.Background = ctx.Theme.Accent;
 
-        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var trimmed = name.Trim();
+        var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         tb.Text = parts.Length >= 2
             ? $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}"
-            : (name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?");
+            : (trimmed.Length > 0 ? char.ToUpperInvariant(trimmed[0]).ToString() : "?");
         tb.FontSize = Math.Max(11, size * 0.38);
         tb.Foreground = ctx.Theme.AccentForeground;
     }
@@ -492,7 +483,7 @@ internal sealed class LinkAdapter : IComponentAdapter
             if (btn.Tag is not (RenderContext curCtx, string url, string label)) return;
             if (string.IsNullOrWhiteSpace(url)) return;
             var act = new ActionCall("OpenUrl", new OpenUIValue[] { new OpenUIString(url) });
-            await curCtx.Runtime.ExecuteActionsAsync(new[] { act }, curCtx.CurrentFormName);
+            await ActionDispatchHelper.SafeExecuteAsync(curCtx, new[] { act });
         };
         return btn;
     }
@@ -503,6 +494,7 @@ internal sealed class LinkAdapter : IComponentAdapter
         var label = node.GetString("label", node.GetString("url", "Open link"));
         var url = node.GetString("url");
         btn.Tag = (ctx, url, label);
+        AutomationProperties.SetName(btn, label);
         btn.Content = new TextBlock
         {
             Text = label,
@@ -568,7 +560,7 @@ internal sealed class FollowUpItemAdapter : IComponentAdapter
         {
             if (btn.Tag is not (RenderContext curCtx, string text)) return;
             var act = new ActionCall("ToAssistant", new OpenUIValue[] { new OpenUIString(text) });
-            await curCtx.Runtime.ExecuteActionsAsync(new[] { act }, curCtx.CurrentFormName);
+            await ActionDispatchHelper.SafeExecuteAsync(curCtx, new[] { act });
         };
         return btn;
     }
@@ -579,6 +571,7 @@ internal sealed class FollowUpItemAdapter : IComponentAdapter
         var text = node.GetString("text");
         btn.Tag = (ctx, text);
         btn.Content = text;
+        AutomationProperties.SetName(btn, text);
         btn.Background = ctx.Theme.SunkBackground;
         btn.Foreground = ctx.Theme.TextPrimary;
         btn.BorderBrush = ctx.Theme.BorderBrush;
@@ -603,6 +596,21 @@ internal sealed class CarouselAdapter : IComponentAdapter
         foreach (var child in panel.Children)
         {
             if (double.IsNaN(child.Width)) child.MinWidth = 240;
+        }
+    }
+}
+
+internal static class ActionDispatchHelper
+{
+    public static async Task SafeExecuteAsync(RenderContext ctx, IReadOnlyList<ActionCall> actions)
+    {
+        try
+        {
+            await ctx.Runtime.ExecuteActionsAsync(actions, ctx.CurrentFormName);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[OpenUI.Avalonia] Action execution error: {ex.Message}");
         }
     }
 }

@@ -19,7 +19,7 @@ sealed class MinimalApp : Application
             renderer.ActionTriggered += ev => Console.WriteLine($"[Action] {ev.Type}: {ev.HumanFriendlyMessage}");
 
             renderer.PushChunk("root = Stack([hdr, card, chart])\n");
-            renderer.PushChunk("hdr = Header(\"OpenUI.Avalonia Minimal\", \"Native Skia GPU — 25 lines\")\n");
+            renderer.PushChunk("hdr = Header(\"OpenUI.Avalonia Minimal\", \"Native Skia GPU — 30 lines\")\n");
             renderer.PushChunk("card = Card([Metric(\"Conformance\", \"71/71\", \"100%\", \"up\"), Button(\"Ship It\", Action([@ToAssistant(\"Shipped!\")]))])\n");
             renderer.PushChunk("chart = Sparkline([18, 24, 21, 35, 42, 68], \"Native Controls\")\n");
             renderer.EndStream();
