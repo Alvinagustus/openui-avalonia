@@ -47,6 +47,7 @@ public class MainWindow : Window
     private readonly TextBlock _liveStatusText;
 
     private readonly List<Button> _scenarioButtons = new();
+    private readonly List<Button> _livePresetButtons = new();
     private readonly List<string> _actionLog = new();
 
     private readonly DispatcherTimer _streamTimer;
@@ -267,6 +268,43 @@ public class MainWindow : Window
         liveInputRow.Children.Add(_livePromptBox);
         liveInputRow.Children.Add(_liveSendBtn);
 
+        var livePresets = new (string Label, string Prompt)[]
+        {
+            ("Cluster Dashboard", "Build a cloud cluster dashboard with 3 KPI metrics, a bar chart, and a service health table"),
+            ("Incident Triage", "Build an incident triage form with title Input, severity Select, escalation Toggle, and Submit Button"),
+            ("SaaS Analytics", "Build a quarterly SaaS analytics view with a LineChart, a PieChart breakdown, and summary Metrics"),
+            ("Diagnostics Tabs", "Build a tabbed system diagnostics panel with Tabs for Overview, Alerts Callouts, and Resource ProgressBars")
+        };
+
+        var presetWrap = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal
+        };
+
+        foreach (var preset in livePresets)
+        {
+            var promptText = preset.Prompt;
+            var chip = new Button
+            {
+                Content = preset.Label,
+                Padding = new Thickness(8, 3),
+                FontSize = 11,
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 6, 4)
+            };
+            chip.Click += async (_, _) =>
+            {
+                _livePromptBox.Text = promptText;
+                if (GatewayClient.IsConfigured(out _) && _liveSendBtn.IsEnabled)
+                {
+                    await RunLiveGatewayAsync();
+                }
+            };
+            _livePresetButtons.Add(chip);
+            presetWrap.Children.Add(chip);
+        }
+
         _livePanelBorder = new Border
         {
             IsVisible = false,
@@ -276,7 +314,7 @@ public class MainWindow : Window
             Child = new StackPanel
             {
                 Spacing = 6,
-                Children = { _liveStatusText, liveInputRow }
+                Children = { _liveStatusText, liveInputRow, presetWrap }
             }
         };
 
@@ -697,6 +735,7 @@ public class MainWindow : Window
         _liveFullSource.Clear();
 
         _liveSendBtn.IsEnabled = false;
+        foreach (var chip in _livePresetButtons) chip.IsEnabled = false;
         _renderer.Reset();
         _sourceBox.Text = string.Empty;
         _statusText.Text = "Connecting to OpenUI Gateway...";
@@ -732,6 +771,7 @@ public class MainWindow : Window
         {
             _liveFlushTimer.Stop();
             _liveSendBtn.IsEnabled = true;
+            foreach (var chip in _livePresetButtons) chip.IsEnabled = true;
         }
     }
 
@@ -832,6 +872,13 @@ public class MainWindow : Window
         _scenarioDescText.Foreground = theme.TextSecondary;
         _statusText.Foreground = theme.TextSecondary;
         _liveStatusText.Foreground = theme.TextMuted;
+
+        foreach (var chip in _livePresetButtons)
+        {
+            chip.Background = theme.CardBackground;
+            chip.BorderBrush = theme.BorderBrush;
+            chip.Foreground = theme.TextSecondary;
+        }
 
         if (specBadge != null)
         {
