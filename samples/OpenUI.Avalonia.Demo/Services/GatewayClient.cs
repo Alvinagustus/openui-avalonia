@@ -49,8 +49,8 @@ public static class GatewayClient
         - CodeBlock(code, language?)
         - Image(src, alt?, height?)
         - Table(columns, rows) with Col(label, key?)
-        - Button(label, action?, variant?)  // variant: "primary"|"secondary"|"outline"|"danger"
-        - Form(name, children, buttons?)
+        - Button(label, action?, variant?)  // action: null or Action([@ToAssistant("...")]) (never a plain string); variant: "primary"|"secondary"|"outline"|"danger"
+        - Form(name, children, buttons?)  // buttons: a single Stack([btn1, btn2], "row") component (never a raw array)
         - FormControl(label, children, hint?)
         - Input(name, placeholder?, type?, rules?, value?, label?)
         - Select(name, options, placeholder?, rules?, value?, label?) with SelectItem(value, label)
@@ -169,11 +169,42 @@ public static class GatewayClient
         public StringBuilder Arguments { get; } = new();
     }
 
-    public static async Task StreamAsync(
+    public static Task StreamAsync(
         string userPrompt,
         Action<string> onChunk,
         CancellationToken ct = default,
         Action<string>? onStatus = null)
+        => StreamInternalAsync(userPrompt, onChunk, allowTools: true, ct, onStatus);
+
+    public static Task FixErrorsAsync(
+        string brokenSource,
+        IReadOnlyList<string> errorLines,
+        Action<string> onChunk,
+        CancellationToken ct = default,
+        Action<string>? onStatus = null)
+    {
+        var repairPrompt = $"""
+            The following OpenUI Lang 1.1 program has validation/runtime errors.
+            Fix ONLY the reported errors while preserving all existing content, layout, data, and Image(...) URLs.
+            Return ONLY the complete, valid OpenUI Lang 1.1 program (no markdown fences, no prose).
+
+            Errors:
+            {string.Join(Environment.NewLine, errorLines)}
+
+            Current OpenUI Lang program:
+            {brokenSource}
+            """;
+
+        onStatus?.Invoke($"Repairing {errorLines.Count} error(s)...");
+        return StreamInternalAsync(repairPrompt, onChunk, allowTools: false, ct, onStatus);
+    }
+
+    private static async Task StreamInternalAsync(
+        string userPrompt,
+        Action<string> onChunk,
+        bool allowTools,
+        CancellationToken ct,
+        Action<string>? onStatus)
     {
         EnsureDotEnvLoaded();
 
@@ -199,7 +230,7 @@ public static class GatewayClient
             new { role = "user", content = userPrompt }
         };
 
-        var tools = isThesys
+        var tools = isThesys && allowTools
             ? new object[]
             {
                 new

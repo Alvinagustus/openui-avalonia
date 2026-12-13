@@ -34,6 +34,7 @@ public class MainWindow : Window
     private readonly Button _instantBtn;
     private readonly Button _applySourceBtn;
     private readonly Button _patchBtn;
+    private readonly Button _fixErrorsBtn;
     private readonly Button _themeBtn;
     private readonly ComboBox _speedCombo;
 
@@ -222,11 +223,20 @@ public class MainWindow : Window
         };
         _patchBtn.Click += (_, _) => ApplyScenarioPatch();
 
+        _fixErrorsBtn = new Button
+        {
+            Content = "Fix Errors",
+            Padding = new Thickness(10, 5),
+            FontSize = 12,
+            IsEnabled = false
+        };
+        _fixErrorsBtn.Click += async (_, _) => await RunFixErrorsAsync();
+
         var transportWrap = new WrapPanel
         {
             Orientation = Orientation.Horizontal
         };
-        foreach (var ctrl in new Control[] { _streamBtn, _pauseBtn, _stepBtn, _instantBtn, _speedCombo, _applySourceBtn, _patchBtn })
+        foreach (var ctrl in new Control[] { _streamBtn, _pauseBtn, _stepBtn, _instantBtn, _speedCombo, _applySourceBtn, _patchBtn, _fixErrorsBtn })
         {
             ctrl.Margin = new Thickness(0, 0, 6, 6);
             transportWrap.Children.Add(ctrl);
@@ -735,6 +745,35 @@ public class MainWindow : Window
         var prompt = _livePromptBox.Text?.Trim();
         if (string.IsNullOrWhiteSpace(prompt)) return;
 
+        await RunGatewayStreamAsync(
+            (onChunk, ct, onStatus) => GatewayClient.StreamAsync(prompt, onChunk, ct, onStatus),
+            "Connecting to OpenUI Gateway...");
+    }
+
+    private async Task RunFixErrorsAsync()
+    {
+        if (_renderer.Errors.Count == 0) return;
+
+        if (!GatewayClient.IsConfigured(out _))
+        {
+            _statusText.Text = "Add THESYS_API_KEY in .env.local to auto-fix errors via OpenUI Gateway.";
+            return;
+        }
+
+        var source = _sourceBox.Text ?? string.Empty;
+        var errors = _renderer.Errors
+            .Select(e => $"[{e.Code}] ({e.StatementId ?? "?"}) {e.Message}")
+            .ToList();
+
+        await RunGatewayStreamAsync(
+            (onChunk, ct, onStatus) => GatewayClient.FixErrorsAsync(source, errors, onChunk, ct, onStatus),
+            $"Fixing {errors.Count} error(s) with OpenUI Gateway...");
+    }
+
+    private async Task RunGatewayStreamAsync(
+        Func<Action<string>, CancellationToken, Action<string>, Task> streamAction,
+        string initialStatus)
+    {
         CancelLiveStream();
         _liveCts = new CancellationTokenSource();
         var ct = _liveCts.Token;
@@ -748,15 +787,16 @@ public class MainWindow : Window
         _liveStartedUtc = DateTime.UtcNow;
 
         _liveSendBtn.IsEnabled = false;
+        _fixErrorsBtn.IsEnabled = false;
         foreach (var chip in _livePresetButtons) chip.IsEnabled = false;
         _renderer.Reset();
         _sourceBox.Text = string.Empty;
-        _statusText.Text = "Connecting to OpenUI Gateway...";
+        _statusText.Text = initialStatus;
         _liveFlushTimer.Start();
 
         try
         {
-            await Task.Run(() => GatewayClient.StreamAsync(prompt, chunk =>
+            await Task.Run(() => streamAction(chunk =>
             {
                 lock (_liveChunkLock)
                 {
@@ -791,6 +831,7 @@ public class MainWindow : Window
             _liveFlushTimer.Stop();
             _liveSendBtn.IsEnabled = true;
             foreach (var chip in _livePresetButtons) chip.IsEnabled = true;
+            _fixErrorsBtn.IsEnabled = _renderer.Errors.Count > 0;
         }
     }
 
@@ -825,6 +866,8 @@ public class MainWindow : Window
 
         // Update Errors dump
         _errorsTab.Header = $"Errors ({res.Errors.Count})";
+        _fixErrorsBtn.Content = res.Errors.Count > 0 ? $"Fix Errors ({res.Errors.Count})" : "Fix Errors";
+        _fixErrorsBtn.IsEnabled = res.Errors.Count > 0 && _liveSendBtn.IsEnabled;
         if (res.Errors.Count == 0)
         {
             _errorsDumpText.Text = "0 errors";
@@ -898,6 +941,11 @@ public class MainWindow : Window
             chip.BorderBrush = theme.BorderBrush;
             chip.Foreground = theme.TextSecondary;
         }
+
+        _fixErrorsBtn.Background = theme.WarningBg;
+        _fixErrorsBtn.BorderBrush = theme.WarningBorder;
+        _fixErrorsBtn.Foreground = theme.WarningText;
+        _fixErrorsBtn.BorderThickness = new Thickness(1);
 
         if (specBadge != null)
         {
