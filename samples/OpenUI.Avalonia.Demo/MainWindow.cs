@@ -117,7 +117,7 @@ public class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = "59/59 OpenUI 1.0 Spec • 34 Controls • Skia GPU",
+                Text = $"71/71 Conformance • {OpenUI.Avalonia.Library.StandardAvaloniaLibrary.CreateSpec().Components.Count} Controls • Skia GPU",
                 FontSize = 11,
                 FontWeight = FontWeight.SemiBold
             }

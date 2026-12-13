@@ -147,7 +147,9 @@ internal sealed class TagAdapter : IComponentAdapter
 
 internal sealed class CalloutAdapter : IComponentAdapter
 {
-    public string ComponentType => "Callout";
+    public string ComponentType { get; }
+
+    public CalloutAdapter(string componentType = "Callout") => ComponentType = componentType;
 
     public Control Create(OpenUIComponent node, RenderContext ctx)
     {
@@ -398,7 +400,9 @@ internal sealed class ImageAdapter : IComponentAdapter
         Http.DefaultRequestHeaders.Accept.ParseAdd("image/jpeg,image/png,image/webp,image/gif,image/*;q=0.8");
     }
 
-    public string ComponentType => "Image";
+    public string ComponentType { get; }
+
+    public ImageAdapter(string componentType = "Image") => ComponentType = componentType;
 
     public Control Create(OpenUIComponent node, RenderContext ctx)
     {

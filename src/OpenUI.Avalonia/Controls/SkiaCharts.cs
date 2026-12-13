@@ -337,3 +337,196 @@ public sealed class SkiaPieChart : OpenUIChartControl
         }
     }
 }
+
+public sealed class SkiaDonutChart : OpenUIChartControl
+{
+    public override void Render(DrawingContext ctx)
+    {
+        var pie = new SkiaPieChart { Title = Title, Labels = Labels, Series = Series, Theme = Theme };
+        pie.Arrange(new Rect(Bounds.Size));
+        pie.Render(ctx);
+    }
+}
+
+public sealed class SkiaHorizontalBarChart : OpenUIChartControl
+{
+    public override void Render(DrawingContext ctx)
+    {
+        var bounds = new Rect(Bounds.Size);
+        if (bounds.Width < 40 || bounds.Height < 40) return;
+
+        ctx.DrawRectangle(Theme.SunkBackground, new Pen(Theme.BorderBrush, 1), bounds, 8, 8);
+        if (Series.Count == 0 || Labels.Count == 0)
+        {
+            DrawEmptyPlaceholder(ctx, bounds);
+            return;
+        }
+
+        var topOffset = DrawTitleAndLegend(ctx, bounds);
+        var (_, maxVal) = ComputeRange();
+        var values = Series[0].Values;
+
+        var labelColWidth = 96.0;
+        var valueColWidth = 46.0;
+        var plot = new Rect(
+            labelColWidth,
+            topOffset + 6,
+            Math.Max(40, bounds.Width - labelColWidth - valueColWidth - 16),
+            Math.Max(40, bounds.Height - topOffset - 18));
+
+        var rowH = plot.Height / Math.Max(1, Labels.Count);
+        var barH = Math.Min(22, Math.Max(8, rowH * 0.56));
+        var brush = new SolidColorBrush(Theme.ChartPalette[0]);
+
+        for (var i = 0; i < Labels.Count; i++)
+        {
+            var val = i < values.Count ? Math.Max(0, values[i]) : 0;
+            var ratio = Math.Clamp(val / maxVal, 0, 1);
+            var y = plot.Top + i * rowH + (rowH - barH) / 2;
+            var w = Math.Max(2, ratio * plot.Width);
+
+            var lblFt = MakeText(Labels[i], 11, Theme.TextSecondary);
+            ctx.DrawText(lblFt, new Point(Math.Max(12, labelColWidth - lblFt.Width - 10), y + (barH - lblFt.Height) / 2));
+
+            ctx.DrawRectangle(brush, null, new Rect(plot.Left, y, w, barH), 4, 4);
+
+            var valText = val >= 1000 ? $"{val / 1000:0.#}k" : $"{val:0.#}";
+            var valFt = MakeText(valText, 11, Theme.TextMuted);
+            ctx.DrawText(valFt, new Point(plot.Left + w + 8, y + (barH - valFt.Height) / 2));
+        }
+    }
+}
+
+public sealed class SkiaStackedBarChart : OpenUIChartControl
+{
+    public override void Render(DrawingContext ctx)
+    {
+        var bounds = new Rect(Bounds.Size);
+        if (bounds.Width < 40 || bounds.Height < 40) return;
+
+        ctx.DrawRectangle(Theme.SunkBackground, new Pen(Theme.BorderBrush, 1), bounds, 8, 8);
+        if (Series.Count == 0 || Labels.Count == 0)
+        {
+            DrawEmptyPlaceholder(ctx, bounds);
+            return;
+        }
+
+        var topOffset = DrawTitleAndLegend(ctx, bounds);
+        var plot = new Rect(44, topOffset + 8, Math.Max(40, bounds.Width - 60), Math.Max(40, bounds.Height - topOffset - 40));
+
+        var maxStack = 0.0;
+        for (var c = 0; c < Labels.Count; c++)
+        {
+            double sum = 0;
+            foreach (var s in Series)
+            {
+                if (c < s.Values.Count) sum += Math.Max(0, s.Values[c]);
+            }
+            if (sum > maxStack) maxStack = sum;
+        }
+        var maxVal = maxStack > 0 ? maxStack * 1.12 : 10;
+
+        DrawGridAndYAxis(ctx, plot, maxVal);
+
+        var catCount = Labels.Count;
+        var slotW = plot.Width / Math.Max(1, catCount);
+        var barW = Math.Min(36, Math.Max(8, slotW * 0.56));
+
+        for (var c = 0; c < catCount; c++)
+        {
+            var x = plot.Left + c * slotW + (slotW - barW) / 2;
+            var currentBottom = plot.Bottom;
+
+            for (var sIdx = 0; sIdx < Series.Count; sIdx++)
+            {
+                var val = c < Series[sIdx].Values.Count ? Math.Max(0, Series[sIdx].Values[c]) : 0;
+                if (val <= 0) continue;
+
+                var segH = (val / maxVal) * plot.Height;
+                var segTop = currentBottom - segH;
+                var brush = new SolidColorBrush(Theme.ChartPalette[sIdx % Theme.ChartPalette.Count]);
+                ctx.DrawRectangle(brush, null, new Rect(x, segTop, barW, Math.Max(2, segH)), 3, 3);
+                currentBottom = segTop;
+            }
+
+            var lblFt = MakeText(Labels[c], 10, Theme.TextMuted);
+            ctx.DrawText(lblFt, new Point(plot.Left + c * slotW + (slotW - lblFt.Width) / 2, plot.Bottom + 6));
+        }
+    }
+}
+
+public sealed class SkiaSparklineChart : OpenUIChartControl
+{
+    public SkiaSparklineChart()
+    {
+        MinHeight = 68;
+        Height = 76;
+    }
+
+    public override void Render(DrawingContext ctx)
+    {
+        var bounds = new Rect(Bounds.Size);
+        if (bounds.Width < 40 || bounds.Height < 24) return;
+
+        ctx.DrawRectangle(Theme.SunkBackground, new Pen(Theme.BorderBrush, 1), bounds, 8, 8);
+
+        var values = Series.Count > 0 ? Series[0].Values : Array.Empty<double>();
+        if (values.Count == 0)
+        {
+            DrawEmptyPlaceholder(ctx, bounds);
+            return;
+        }
+
+        double leftPad = 12;
+        if (!string.IsNullOrWhiteSpace(Title))
+        {
+            var titleFt = MakeText(Title!, 11, Theme.TextSecondary, FontWeight.SemiBold);
+            ctx.DrawText(titleFt, new Point(12, 8));
+        }
+
+        var latest = values[^1];
+        var latestFt = MakeText(latest >= 1000 ? $"{latest / 1000:0.#}k" : $"{latest:0.##}", 12, Theme.TextPrimary, FontWeight.Bold);
+        ctx.DrawText(latestFt, new Point(Math.Max(12, bounds.Width - latestFt.Width - 12), 7));
+
+        var plot = new Rect(leftPad, 26, Math.Max(24, bounds.Width - 24), Math.Max(18, bounds.Height - 36));
+        var minV = values.Min();
+        var maxV = values.Max();
+        if (Math.Abs(maxV - minV) < 1e-9) maxV = minV + 1;
+
+        var color = Theme.ChartPalette[0];
+        var strokePen = new Pen(new SolidColorBrush(color), 2.2);
+        var fillBrush = new SolidColorBrush(Color.FromArgb(42, color.R, color.G, color.B));
+
+        var pts = new Point[values.Count];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var x = values.Count == 1 ? plot.Left + plot.Width / 2 : plot.Left + (i / (double)(values.Count - 1)) * plot.Width;
+            var y = plot.Bottom - ((values[i] - minV) / (maxV - minV)) * plot.Height;
+            pts[i] = new Point(x, y);
+        }
+
+        if (pts.Length >= 2)
+        {
+            var areaGeo = new StreamGeometry();
+            using (var g = areaGeo.Open())
+            {
+                g.BeginFigure(new Point(pts[0].X, plot.Bottom), isFilled: true);
+                foreach (var pt in pts) g.LineTo(pt);
+                g.LineTo(new Point(pts[^1].X, plot.Bottom));
+                g.EndFigure(isClosed: true);
+            }
+            ctx.DrawGeometry(fillBrush, null, areaGeo);
+
+            var lineGeo = new StreamGeometry();
+            using (var g = lineGeo.Open())
+            {
+                g.BeginFigure(pts[0], isFilled: false);
+                for (var i = 1; i < pts.Length; i++) g.LineTo(pts[i]);
+                g.EndFigure(isClosed: false);
+            }
+            ctx.DrawGeometry(null, strokePen, lineGeo);
+        }
+
+        ctx.DrawEllipse(new SolidColorBrush(color), null, pts[^1], 3.5, 3.5);
+    }
+}

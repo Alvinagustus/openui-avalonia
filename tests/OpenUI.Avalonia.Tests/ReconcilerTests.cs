@@ -64,13 +64,17 @@ public class ReconcilerTests
     }
 
     [AvaloniaFact]
-    public void StandardLibrary_BuildsWith28PlusComponents()
+    public void StandardLibrary_BuildsWith65PlusComponentsAnd1To1Registry()
     {
         var spec = StandardAvaloniaLibrary.CreateSpec();
         var reg = StandardAvaloniaLibrary.CreateRegistry();
 
-        Assert.True(spec.Components.Count >= 28, $"Expected >= 28 components, got {spec.Components.Count}");
-        Assert.True(reg.Count >= 28, $"Expected >= 28 registered adapters, got {reg.Count}");
+        Assert.True(spec.Components.Count >= 65, $"Expected >= 65 components, got {spec.Components.Count}");
+        Assert.Equal(spec.Components.Count, reg.Count);
+        foreach (var name in spec.Components.Keys)
+        {
+            Assert.True(reg.TryGet(name, out _), $"Component '{name}' missing from registry.");
+        }
         Assert.Equal("Stack", spec.Root);
     }
 
@@ -293,5 +297,86 @@ public class ReconcilerTests
         Assert.NotNull(img);
         var caption = FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Punch the monkey");
         Assert.NotNull(caption);
+    }
+
+    [AvaloniaFact]
+    public void ExtendedDisplayControls_RenderAccordionStepsMarkdownTagBlockAndFollowUp()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([hdr, md, tags, acc, steps, av, lnk, car, fup])
+            hdr = TextContent("System Overview", "large-heavy")
+            md = MarkDownRenderer("## Status\n- Node A healthy\n```\nok\n```")
+            tags = TagBlock(["avalonia", "skia", "dotnet7"])
+            acc = Accordion([AccordionItem("a1", "Details", [Text("Inside expander")])])
+            steps = Steps([StepsItem("Parse", "Tokenize"), StepsItem("Render", "Skia GPU")])
+            av = Avatar("Ada Lovelace", null, 40)
+            lnk = Link("OpenUI Docs", "https://openui.com")
+            car = Carousel([Card([Text("Slide 1")]), Card([Text("Slide 2")])])
+            fup = FollowUpBlock([FollowUpItem("Show latency"), FollowUpItem("Export CSV")])
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.Empty(renderer.Errors);
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "System Overview"));
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "• Node A healthy"));
+        Assert.NotNull(FindDescendant<Expander>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "AL"));
+        Assert.NotNull(FindDescendant<Button>(renderer.RenderedRoot, b => b.Content?.ToString() == "Show latency"));
+    }
+
+    [AvaloniaFact]
+    public void ExtendedInputControls_SliderRadioGroupAndDatePicker_BindToState()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([sl, rg, dp, cbGrp, swGrp])
+            sl = Slider("replicas", 1, 10, 1, $replicas, "Replicas")
+            rg = RadioGroup("tier", [RadioItem("Standard", "std"), RadioItem("Enterprise", "ent")], $tier)
+            dp = DatePicker("deployDate", "Pick date", $deployDate, null, "Deploy Date")
+            cbGrp = CheckBoxGroup("flags", [CheckBoxItem("canary", "Canary", "10% traffic", true)])
+            swGrp = SwitchGroup("modes", [SwitchItem("autoscale", "Autoscale", null, true)])
+            $replicas = 3
+            $tier = "std"
+            $deployDate = "2026-12-20"
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.Empty(renderer.Errors);
+
+        var slider = FindDescendant<Slider>(renderer.RenderedRoot);
+        Assert.NotNull(slider);
+        Assert.Equal(3, slider!.Value);
+        slider.Value = 7;
+        Assert.Equal(7, renderer.Runtime.GetStateValue("$replicas").ToNumber());
+
+        var entRadio = FindDescendant<RadioButton>(renderer.RenderedRoot, r => r.Content?.ToString() == "Enterprise");
+        Assert.NotNull(entRadio);
+        entRadio!.IsChecked = true;
+        Assert.Equal("ent", renderer.Runtime.GetStateValue("$tier").ToDisplayString());
+
+        var dp = FindDescendant<CalendarDatePicker>(renderer.RenderedRoot);
+        Assert.NotNull(dp);
+        Assert.Equal(new DateTime(2026, 12, 20), dp!.SelectedDate?.Date);
+    }
+
+    [AvaloniaFact]
+    public void ExtendedSkiaCharts_DonutHorizontalStackedAndSparkline_RenderCleanly()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([donut, hbar, sbar, spark])
+            donut = DonutChart(["API", "DB"], [70, 30], "Traffic Split")
+            hbar = HorizontalBarChart(["US", "EU"], [Series("Req", [120, 95])], "Regions")
+            sbar = StackedBarChart(["Mon", "Tue"], [Series("OK", [80, 90]), Series("Err", [5, 3])], "Requests")
+            spark = Sparkline([12, 18, 15, 22, 29], "CPU %")
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.Empty(renderer.Errors);
+        Assert.NotNull(FindDescendant<SkiaDonutChart>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<SkiaHorizontalBarChart>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<SkiaStackedBarChart>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<SkiaSparklineChart>(renderer.RenderedRoot));
     }
 }

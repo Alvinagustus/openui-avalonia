@@ -63,11 +63,17 @@ internal sealed class ChartAdapter<TChart> : IComponentAdapter where TChart : Op
             }
         }
 
-        // Also support `values` prop directly on PieChart
+        // Also support `values` prop directly on PieChart, DonutChart, Sparkline, etc.
         if (series.Count == 0 && node.Props.TryGetValue("values", out var directVals))
         {
             var nums = ExtractNumbers(directVals);
             if (nums.Count > 0) series.Add(new ChartSeries("Values", nums));
+        }
+
+        if (labels.Count == 0 && series.Count > 0 && series[0].Values.Count > 0)
+        {
+            for (var i = 0; i < series[0].Values.Count; i++)
+                labels.Add($"#{i + 1}");
         }
 
         chart.UpdateData(title, labels, series, ctx.Theme);

@@ -147,7 +147,9 @@ internal sealed class HeaderAdapter : IComponentAdapter
 
 internal sealed class DividerAdapter : IComponentAdapter
 {
-    public string ComponentType => "Divider";
+    public string ComponentType { get; }
+
+    public DividerAdapter(string componentType = "Divider") => ComponentType = componentType;
 
     public Control Create(OpenUIComponent node, RenderContext ctx)
         => new Border { Height = 1, Margin = new Thickness(0, 4) };
