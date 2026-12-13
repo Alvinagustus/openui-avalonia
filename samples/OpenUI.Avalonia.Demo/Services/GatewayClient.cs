@@ -11,6 +11,17 @@ public static class GatewayClient
         Timeout = TimeSpan.FromMinutes(2)
     };
 
+    private static readonly HttpClient ImageProbeHttp = new()
+    {
+        Timeout = TimeSpan.FromSeconds(4)
+    };
+
+    static GatewayClient()
+    {
+        ImageProbeHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        ImageProbeHttp.DefaultRequestHeaders.Accept.ParseAdd("image/jpeg,image/png,image/webp,image/gif,image/*;q=0.8");
+    }
+
     private static readonly object EnvLock = new();
     private static bool _dotEnvLoaded;
 
@@ -23,22 +34,22 @@ public static class GatewayClient
         You generate valid OpenUI Lang 1.1 programs ONLY (no markdown fences, no prose).
         Root component must be `root = Stack([...], "column", "m")`.
         Available components and exact positional parameters:
-        - Stack(children, direction?, gap?, align?)
-        - Card(children, variant?)
+        - Stack(children, direction?, gap?, align?)  // direction: "column"|"row"; gap: "none"|"xs"|"s"|"m"|"l"|"xl"; align: "start"|"center"|"end"|"stretch"
+        - Card(children, variant?)  // variant: "card"|"sunk"
         - CardHeader(title, subtitle?)
         - Header(title, subtitle?, level?)
         - Divider()
         - Tabs(items) with TabItem(value, label, children)
         - List(items)
-        - Text(text, size?, weight?, tone?)
-        - Metric(label, value, delta?, trend?)
-        - Tag(text, variant?)
-        - Callout(variant, title, description?)
+        - Text(text, size?, weight?, tone?)  // size: "xs"|"small"|"body"|"large"; weight: "normal"|"medium"|"semibold"|"bold"; tone: "default"|"muted"|"success"|"warning"|"danger"|"info"
+        - Metric(label, value, delta?, trend?)  // trend: "up"|"down"|"neutral"
+        - Tag(text, variant?)  // variant: "info"|"success"|"warning"|"danger"
+        - Callout(variant, title, description?)  // variant: "info"|"success"|"warning"|"danger"
         - ProgressBar(value, max?, label?)
         - CodeBlock(code, language?)
         - Image(src, alt?, height?)
         - Table(columns, rows) with Col(label, key?)
-        - Button(label, action?, variant?)
+        - Button(label, action?, variant?)  // variant: "primary"|"secondary"|"outline"|"danger"
         - Form(name, children, buttons?)
         - FormControl(label, children, hint?)
         - Input(name, placeholder?, type?, rules?, value?, label?)
@@ -415,25 +426,99 @@ public static class GatewayClient
         try
         {
             using var doc = JsonDocument.Parse(body);
-            var compact = new List<object>();
+            var rawItems = new List<(string? Title, string? ImageUrl, string? ThumbnailUrl, string? Source)>();
             if (doc.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in results.EnumerateArray())
                 {
-                    compact.Add(new
-                    {
-                        title = item.TryGetProperty("title", out var t) ? t.GetString() : null,
-                        image_url = item.TryGetProperty("image_url", out var u) ? u.GetString() : null,
-                        thumbnail_url = item.TryGetProperty("thumbnail_url", out var th) ? th.GetString() : null,
-                        source = item.TryGetProperty("source", out var s) ? s.GetString() : null
-                    });
+                    rawItems.Add((
+                        item.TryGetProperty("title", out var t) ? t.GetString() : null,
+                        item.TryGetProperty("image_url", out var u) ? u.GetString() : null,
+                        item.TryGetProperty("thumbnail_url", out var th) ? th.GetString() : null,
+                        item.TryGetProperty("source", out var s) ? s.GetString() : null
+                    ));
                 }
             }
-            return JsonSerializer.Serialize(compact);
+
+            var probeTasks = rawItems.Select(async item =>
+            {
+                var verified = await PickReachableImageUrlAsync(item.ImageUrl, item.ThumbnailUrl, ct).ConfigureAwait(false);
+                return (item.Title, VerifiedUrl: verified, FallbackUrl: item.ThumbnailUrl ?? item.ImageUrl, item.Source);
+            });
+
+            var probed = await Task.WhenAll(probeTasks).ConfigureAwait(false);
+            var verifiedList = probed
+                .Where(p => !string.IsNullOrWhiteSpace(p.VerifiedUrl))
+                .Select(p => new
+                {
+                    title = p.Title,
+                    image_url = p.VerifiedUrl,
+                    source = p.Source
+                })
+                .ToList();
+
+            if (verifiedList.Count > 0)
+            {
+                return JsonSerializer.Serialize(verifiedList);
+            }
+
+            var fallbackList = probed
+                .Where(p => !string.IsNullOrWhiteSpace(p.FallbackUrl))
+                .Select(p => new
+                {
+                    title = p.Title,
+                    image_url = p.FallbackUrl,
+                    source = p.Source
+                })
+                .ToList();
+
+            return JsonSerializer.Serialize(fallbackList);
         }
         catch (JsonException)
         {
             return body;
+        }
+    }
+
+    private static async Task<string?> PickReachableImageUrlAsync(string? imageUrl, string? thumbnailUrl, CancellationToken ct)
+    {
+        if (await IsReachableImageUrlAsync(imageUrl, ct).ConfigureAwait(false))
+            return imageUrl;
+        if (await IsReachableImageUrlAsync(thumbnailUrl, ct).ConfigureAwait(false))
+            return thumbnailUrl;
+        return null;
+    }
+
+    private static async Task<bool> IsReachableImageUrlAsync(string? url, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            using var resp = await ImageProbeHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return false;
+
+            var mediaType = resp.Content.Headers.ContentType?.MediaType;
+            if (string.IsNullOrWhiteSpace(mediaType)) return true;
+
+            if (mediaType.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) ||
+                mediaType.Equals("image/avif", StringComparison.OrdinalIgnoreCase) ||
+                !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

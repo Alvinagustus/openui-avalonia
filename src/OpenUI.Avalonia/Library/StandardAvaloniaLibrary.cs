@@ -20,7 +20,7 @@ public static class StandardAvaloniaLibrary
                 .Prop("align", PropKind.String, enumValues: new[] { "start", "center", "end", "stretch" }))
             .Component("Card", c => c
                 .Prop("children", PropKind.ComponentArray, required: true)
-                .Prop("variant", PropKind.String, enumValues: new[] { "card", "sunk" }, defaultValue: new OpenUIString("card")))
+                .Prop("variant", PropKind.String, enumValues: new[] { "card", "sunk", "default", "elevated", "outlined", "flat" }, defaultValue: new OpenUIString("card")))
             .Component("CardHeader", c => c
                 .Prop("title", PropKind.String, required: true)
                 .Prop("subtitle", PropKind.String))
@@ -41,9 +41,9 @@ public static class StandardAvaloniaLibrary
             // Typography & Display
             .Component("Text", c => c
                 .Prop("text", PropKind.String, required: true)
-                .Prop("size", PropKind.String, enumValues: new[] { "xs", "small", "body", "large" })
-                .Prop("weight", PropKind.String, enumValues: new[] { "normal", "medium", "semibold", "bold" })
-                .Prop("tone", PropKind.String, enumValues: new[] { "default", "muted", "success", "warning", "danger", "info" }))
+                .Prop("size", PropKind.String, enumValues: new[] { "xs", "sm", "small", "m", "md", "base", "body", "lg", "large", "xl", "h1", "h2", "h3", "caption" })
+                .Prop("weight", PropKind.String, enumValues: new[] { "normal", "regular", "medium", "semibold", "bold" })
+                .Prop("tone", PropKind.String, enumValues: new[] { "default", "primary", "secondary", "muted", "success", "warning", "danger", "error", "info", "accent" }))
             .Component("Metric", c => c
                 .Prop("label", PropKind.String, required: true)
                 .Prop("value", PropKind.Any, required: true)
@@ -56,12 +56,12 @@ public static class StandardAvaloniaLibrary
                 .Prop("trend", PropKind.String, enumValues: new[] { "up", "down", "neutral" }))
             .Component("Tag", c => c
                 .Prop("text", PropKind.String, required: true)
-                .Prop("variant", PropKind.String, enumValues: new[] { "info", "success", "warning", "danger" }))
+                .Prop("variant", PropKind.String, enumValues: new[] { "default", "neutral", "info", "success", "warning", "danger", "error", "accent" }))
             .Component("Badge", c => c
                 .Prop("text", PropKind.String, required: true)
-                .Prop("variant", PropKind.String, enumValues: new[] { "info", "success", "warning", "danger" }))
+                .Prop("variant", PropKind.String, enumValues: new[] { "default", "neutral", "info", "success", "warning", "danger", "error", "accent" }))
             .Component("Callout", c => c
-                .Prop("variant", PropKind.String, required: true, enumValues: new[] { "info", "success", "warning", "danger" })
+                .Prop("variant", PropKind.String, required: true, enumValues: new[] { "info", "success", "warning", "danger", "error", "neutral" })
                 .Prop("title", PropKind.String, required: true)
                 .Prop("description", PropKind.String))
             .Component("ProgressBar", c => c
@@ -90,7 +90,7 @@ public static class StandardAvaloniaLibrary
             .Component("Button", c => c
                 .Prop("label", PropKind.String, required: true)
                 .Prop("action", PropKind.Action)
-                .Prop("variant", PropKind.String, enumValues: new[] { "primary", "secondary", "outline", "danger" }, defaultValue: new OpenUIString("primary")))
+                .Prop("variant", PropKind.String, enumValues: new[] { "primary", "secondary", "outline", "ghost", "danger", "default" }, defaultValue: new OpenUIString("primary")))
             .Component("Form", c => c
                 .Prop("name", PropKind.String, required: true)
                 .Prop("children", PropKind.ComponentArray, required: true)

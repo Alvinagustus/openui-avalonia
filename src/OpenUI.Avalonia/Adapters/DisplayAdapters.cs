@@ -27,7 +27,9 @@ internal sealed class TextAdapter : IComponentAdapter
         var size = node.GetString("size", "body").ToLowerInvariant();
         tb.FontSize = size switch
         {
+            "xl" or "h1" => 18,
             "large" or "lg" or "h2" => 16,
+            "h3" => 15,
             "small" or "sm" or "caption" => 12,
             "xs" => 11,
             _ => 14
@@ -392,7 +394,8 @@ internal sealed class ImageAdapter : IComponentAdapter
 
     static ImageAdapter()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("OpenUI.Avalonia/1.0");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        Http.DefaultRequestHeaders.Accept.ParseAdd("image/jpeg,image/png,image/webp,image/gif,image/*;q=0.8");
     }
 
     public string ComponentType => "Image";
