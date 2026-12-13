@@ -11,6 +11,14 @@ public static class GatewayClient
         Timeout = TimeSpan.FromMinutes(2)
     };
 
+    private static readonly object EnvLock = new();
+    private static bool _dotEnvLoaded;
+
+    private const string DefaultGatewayUrl = "https://api.thesys.dev/v1/chat/completions";
+    private const string DefaultGatewayModel = "google/gemini-3.6-flash-free";
+    private const string DefaultOpenAiUrl = "https://api.openai.com/v1/chat/completions";
+    private const string DefaultOpenAiModel = "gpt-4o-mini";
+
     private const string SystemPrompt = """
         You generate valid OpenUI Lang 1.1 programs ONLY (no markdown fences, no prose).
         Root component must be `root = Stack([...], "column", "m")`.
@@ -44,23 +52,98 @@ public static class GatewayClient
         Write `root` first, then define referenced statements below.
         """;
 
+    private static void EnsureDotEnvLoaded()
+    {
+        if (_dotEnvLoaded) return;
+        lock (EnvLock)
+        {
+            if (_dotEnvLoaded) return;
+
+            var candidateDirs = new List<string>();
+            AddAncestors(candidateDirs, Directory.GetCurrentDirectory(), 5);
+            AddAncestors(candidateDirs, AppContext.BaseDirectory, 5);
+
+            foreach (var dir in candidateDirs)
+            {
+                LoadEnvFileIfExists(Path.Combine(dir, ".env.local"));
+                LoadEnvFileIfExists(Path.Combine(dir, ".env"));
+            }
+
+            _dotEnvLoaded = true;
+        }
+    }
+
+    private static void AddAncestors(List<string> dirs, string? startPath, int maxDepth)
+    {
+        if (string.IsNullOrWhiteSpace(startPath)) return;
+        var current = new DirectoryInfo(startPath);
+        for (var i = 0; i <= maxDepth && current != null; i++)
+        {
+            if (!dirs.Contains(current.FullName, StringComparer.OrdinalIgnoreCase))
+            {
+                dirs.Add(current.FullName);
+            }
+            current = current.Parent;
+        }
+    }
+
+    private static void LoadEnvFileIfExists(string filePath)
+    {
+        if (!File.Exists(filePath)) return;
+
+        foreach (var rawLine in File.ReadAllLines(filePath))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+
+            if (line.StartsWith("export ", StringComparison.Ordinal))
+            {
+                line = line.Substring(7).TrimStart();
+            }
+
+            var eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+
+            var key = line.Substring(0, eq).Trim();
+            if (key.Length == 0) continue;
+
+            var val = line.Substring(eq + 1).Trim();
+            if (val.Length >= 2 &&
+                ((val.StartsWith('"') && val.EndsWith('"')) || (val.StartsWith('\'') && val.EndsWith('\''))))
+            {
+                val = val.Substring(1, val.Length - 2);
+            }
+
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key)) && !string.IsNullOrEmpty(val))
+            {
+                Environment.SetEnvironmentVariable(key, val);
+            }
+        }
+    }
+
     public static bool IsConfigured(out string providerLabel)
     {
+        EnsureDotEnvLoaded();
+
         var thesys = Environment.GetEnvironmentVariable("THESYS_API_KEY");
         if (!string.IsNullOrWhiteSpace(thesys))
         {
-            providerLabel = "Thesys OpenUI Gateway (THESYS_API_KEY)";
+            var model = Environment.GetEnvironmentVariable("OPENUI_MODEL");
+            if (string.IsNullOrWhiteSpace(model)) model = DefaultGatewayModel;
+            providerLabel = $"OpenUI Gateway ready (model: {model})";
             return true;
         }
 
         var openai = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         if (!string.IsNullOrWhiteSpace(openai))
         {
-            providerLabel = "OpenAI-Compatible SSE (OPENAI_API_KEY)";
+            var model = Environment.GetEnvironmentVariable("OPENUI_MODEL");
+            if (string.IsNullOrWhiteSpace(model)) model = DefaultOpenAiModel;
+            providerLabel = $"OpenAI-Compatible SSE ready (model: {model})";
             return true;
         }
 
-        providerLabel = "No API key set (set THESYS_API_KEY or OPENAI_API_KEY)";
+        providerLabel = "No API key found (add THESYS_API_KEY to .env.local or environment)";
         return false;
     }
 
@@ -69,23 +152,23 @@ public static class GatewayClient
         Action<string> onChunk,
         CancellationToken ct = default)
     {
+        EnsureDotEnvLoaded();
+
         var thesysKey = Environment.GetEnvironmentVariable("THESYS_API_KEY");
         var openaiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
-        var apiKey = !string.IsNullOrWhiteSpace(thesysKey) ? thesysKey : openaiKey;
+        var isThesys = !string.IsNullOrWhiteSpace(thesysKey);
+        var apiKey = isThesys ? thesysKey : openaiKey;
 
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Set THESYS_API_KEY or OPENAI_API_KEY in environment variables to stream from a live LLM.");
+            throw new InvalidOperationException("Set THESYS_API_KEY in .env.local (or environment) to stream via OpenUI Gateway.");
 
-        var isThesys = !string.IsNullOrWhiteSpace(thesysKey);
-        var url = Environment.GetEnvironmentVariable("OPENUI_GATEWAY_URL")
-            ?? (isThesys
-                ? "https://api.thesys.dev/v1/embed/chat/completions"
-                : "https://api.openai.com/v1/chat/completions");
+        var url = Environment.GetEnvironmentVariable("OPENUI_GATEWAY_URL");
+        if (string.IsNullOrWhiteSpace(url))
+            url = isThesys ? DefaultGatewayUrl : DefaultOpenAiUrl;
 
-        var model = Environment.GetEnvironmentVariable("OPENUI_MODEL")
-            ?? (isThesys
-                ? "c1/anthropic/claude-sonnet-4/v-20250617"
-                : "gpt-4o-mini");
+        var model = Environment.GetEnvironmentVariable("OPENUI_MODEL");
+        if (string.IsNullOrWhiteSpace(model))
+            model = isThesys ? DefaultGatewayModel : DefaultOpenAiModel;
 
         var payload = new
         {
@@ -103,7 +186,12 @@ public static class GatewayClient
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
         using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errBody = await resp.Content.ReadAsStringAsync(ct);
+            var errMsg = TryExtractErrorMessage(errBody) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+            throw new InvalidOperationException(errMsg);
+        }
 
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream);
@@ -117,10 +205,18 @@ public static class GatewayClient
             var data = line.Substring(5).Trim();
             if (data == "[DONE]") break;
 
+            string? streamErrorMessage = null;
             try
             {
                 using var doc = JsonDocument.Parse(data);
-                if (doc.RootElement.TryGetProperty("choices", out var choices)
+                if (doc.RootElement.TryGetProperty("error", out var errElem))
+                {
+                    if (errElem.TryGetProperty("message", out var msgElem) && msgElem.ValueKind == JsonValueKind.String)
+                        streamErrorMessage = msgElem.GetString();
+                    else
+                        streamErrorMessage = errElem.GetRawText();
+                }
+                else if (doc.RootElement.TryGetProperty("choices", out var choices)
                     && choices.GetArrayLength() > 0)
                 {
                     var choice = choices[0];
@@ -140,6 +236,30 @@ public static class GatewayClient
             {
                 // Ignore partial/malformed SSE keepalive frames
             }
+
+            if (!string.IsNullOrWhiteSpace(streamErrorMessage))
+            {
+                throw new InvalidOperationException(streamErrorMessage);
+            }
         }
+    }
+
+    private static string? TryExtractErrorMessage(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var err)
+                && err.TryGetProperty("message", out var msg)
+                && msg.ValueKind == JsonValueKind.String)
+            {
+                return msg.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return body.Length > 240 ? body.Substring(0, 240) + "..." : body;
     }
 }
