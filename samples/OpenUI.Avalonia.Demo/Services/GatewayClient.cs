@@ -15,7 +15,7 @@ public static class GatewayClient
     private static bool _dotEnvLoaded;
 
     private const string DefaultGatewayUrl = "https://api.thesys.dev/v1/chat/completions";
-    private const string DefaultGatewayModel = "google/gemini-3.6-flash-free";
+    private const string DefaultGatewayModel = "google/gemini-4-neon-free";
     private const string DefaultOpenAiUrl = "https://api.openai.com/v1/chat/completions";
     private const string DefaultOpenAiModel = "gpt-4o-mini";
 

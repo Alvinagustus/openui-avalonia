@@ -83,7 +83,7 @@ Inside the demo app:
 2. **2. Interactive Triage** — Test two-way `$state` bindings, validation rules, and `Action([@Set(...), @ToAssistant(...)])` host events.
 3. **3. Edit-Mode Patch** — Type into the `Input` field, then click **Apply Edit Patch** (`alert = null`) and verify your `TextBox` text and focus remain intact while the alert banner disappears and the `AreaChart` updates.
 4. **4. Error Recovery** — Inspect spec-compliant drop-and-render recovery (`UnknownWidget` and invalid `Metric` dropped gracefully while `Tabs`, `ProgressBar`, and `CodeBlock` render cleanly).
-5. **5. Live LLM (Optional)** — Copy `.env.example` to `.env.local` (gitignored) and set `THESYS_API_KEY` to stream OpenUI Lang directly from **OpenUI Gateway** (`https://api.thesys.dev/v1/chat/completions`, defaulting to the free `google/gemini-3.6-flash-free` model):
+5. **5. Live LLM (Optional)** — Copy `.env.example` to `.env.local` (gitignored) and set `THESYS_API_KEY` to stream OpenUI Lang directly from **OpenUI Gateway** (`https://api.thesys.dev/v1/chat/completions`, defaulting to the free `google/gemini-4-neon-free` model):
 
 ```bash
 cp .env.example .env.local
