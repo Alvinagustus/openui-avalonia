@@ -463,7 +463,7 @@ internal sealed class ImageAdapter : IComponentAdapter
         caption.Foreground = ctx.Theme.TextSecondary;
         caption.IsVisible = !string.IsNullOrWhiteSpace(alt);
 
-        if (string.IsNullOrWhiteSpace(src) || ctx.IsStreaming)
+        if (string.IsNullOrWhiteSpace(src) || (ctx.IsStreaming && string.IsNullOrWhiteSpace(alt)))
         {
             placeholder.Text = string.IsNullOrWhiteSpace(alt) ? "Loading image..." : alt;
             placeholder.IsVisible = true;

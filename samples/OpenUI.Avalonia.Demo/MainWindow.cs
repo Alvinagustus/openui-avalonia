@@ -1010,21 +1010,17 @@ public class MainWindow : Window
             _inspectorTabs.SelectedIndex = 0;
             EnableLiveMode();
             await Task.Delay(900);
-            var photoChip = _livePresetButtons.FirstOrDefault(b => b.Content?.ToString() == "Photo Gallery");
-            if (photoChip != null)
-            {
-                _livePromptBox.Text = "Build a showcase page for Punch the viral Japanese monkey with real photos, story tabs, and viral stats";
-            }
+            _livePromptBox.Text = "Build a concise Punch the viral Japanese monkey showcase with 2 real photos, 3 viral Metrics, and a BarChart";
             var liveTask = RunLiveGatewayAsync();
-            await Task.WhenAny(liveTask, Task.Delay(45000));
-            await Task.Delay(4500); // Allow async Image downloads to render real photos
+            await Task.WhenAny(liveTask, Task.Delay(90000));
+            await Task.Delay(5000); // Allow async Image downloads to render real photos
 
             if (_renderer.Errors.Count > 0)
             {
                 _inspectorTabs.SelectedIndex = 2; // Errors tab
                 await Task.Delay(1500);
                 var fixTask = RunFixErrorsAsync();
-                await Task.WhenAny(fixTask, Task.Delay(16000));
+                await Task.WhenAny(fixTask, Task.Delay(45000));
                 await Task.Delay(2500);
             }
 
