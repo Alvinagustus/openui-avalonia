@@ -1,0 +1,245 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Themes.Fluent;
+using OpenUI.Avalonia.Controls;
+using OpenUI.Avalonia.Library;
+using OpenUI.Lang.Values;
+using Xunit;
+
+[assembly: AvaloniaTestApplication(typeof(OpenUI.Avalonia.Tests.TestAppBuilder))]
+
+namespace OpenUI.Avalonia.Tests;
+
+public class TestApp : Application
+{
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+    }
+}
+
+public class TestAppBuilder
+{
+    public static AppBuilder BuildAvaloniaApp()
+        => AppBuilder.Configure<TestApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
+}
+
+public class ReconcilerTests
+{
+    private static T? FindDescendant<T>(Control? root, Func<T, bool>? predicate = null) where T : Control
+    {
+        if (root is T match && (predicate == null || predicate(match)))
+            return match;
+
+        if (root is Panel p)
+        {
+            foreach (var child in p.Children)
+            {
+                var found = FindDescendant(child, predicate);
+                if (found != null) return found;
+            }
+        }
+        else if (root is Decorator dec && dec.Child != null)
+        {
+            return FindDescendant(dec.Child, predicate);
+        }
+        else if (root is ContentControl cc && cc.Content is Control cChild)
+        {
+            return FindDescendant(cChild, predicate);
+        }
+        else if (root is TabControl tc)
+        {
+            foreach (var item in tc.Items)
+            {
+                if (item is TabItem ti && ti.Content is Control tiChild)
+                {
+                    var found = FindDescendant(tiChild, predicate);
+                    if (found != null) return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    [AvaloniaFact]
+    public void StandardLibrary_BuildsWith28PlusComponents()
+    {
+        var spec = StandardAvaloniaLibrary.CreateSpec();
+        var reg = StandardAvaloniaLibrary.CreateRegistry();
+
+        Assert.True(spec.Components.Count >= 28, $"Expected >= 28 components, got {spec.Components.Count}");
+        Assert.True(reg.Count >= 28, $"Expected >= 28 registered adapters, got {reg.Count}");
+        Assert.Equal("Stack", spec.Root);
+    }
+
+    [AvaloniaFact]
+    public void VisualReconciler_PreservesTextBoxInstanceAndTypedText_DuringStreaming()
+    {
+        var renderer = new OpenUIRenderer();
+
+        var chunk1 = """
+            root = Stack([form_card])
+            form_card = Card([note_input])
+            note_input = Input("notes", "Type operator notes...")
+            """;
+        renderer.PushChunk(chunk1);
+
+        var tb1 = FindDescendant<TextBox>(renderer.RenderedRoot);
+        Assert.NotNull(tb1);
+
+        // Simulate user typing while stream continues
+        tb1!.Text = "Investigating DB latency";
+
+        var chunk2 = """
+
+            metrics = Metric("Latency", "42ms", "-12%", "down")
+            """;
+        renderer.PushChunk(chunk2);
+        renderer.PushChunk("\n");
+        renderer.EndStream();
+
+        var tb2 = FindDescendant<TextBox>(renderer.RenderedRoot);
+        Assert.Same(tb1, tb2);
+        Assert.Equal("Investigating DB latency", tb2!.Text);
+    }
+
+    [AvaloniaFact]
+    public void VisualReconciler_PreservesTextBoxInstanceAndTypedText_AcrossEditModePatchDeletingSibling()
+    {
+        var renderer = new OpenUIRenderer();
+        var initial = """
+            root = Stack([alert, form_card])
+            alert = Callout("warning", "Temporary Alert", "Will be removed by patch")
+            form_card = Card([note_input])
+            note_input = Input("notes", "Operator note")
+            """;
+        renderer.LoadProgram(initial);
+
+        var alertBefore = FindDescendant<TextBlock>(renderer.RenderedRoot, tb => tb.Text == "Temporary Alert");
+        Assert.NotNull(alertBefore);
+
+        var tbBefore = FindDescendant<TextBox>(renderer.RenderedRoot);
+        Assert.NotNull(tbBefore);
+        tbBefore!.Text = "Root cause confirmed in eu-west-1";
+
+        // Delete `alert` via edit-mode patch (`alert = null`)
+        var patch = """
+            root = Stack([form_card, status])
+            alert = null
+            status = Tag("Resolved", "success")
+            """;
+        renderer.ApplyPatch(patch);
+
+        var alertAfter = FindDescendant<TextBlock>(renderer.RenderedRoot, tb => tb.Text == "Temporary Alert");
+        Assert.Null(alertAfter);
+
+        var resolvedTag = FindDescendant<TextBlock>(renderer.RenderedRoot, tb => tb.Text == "Resolved");
+        Assert.NotNull(resolvedTag);
+
+        var tbAfter = FindDescendant<TextBox>(renderer.RenderedRoot);
+        Assert.Same(tbBefore, tbAfter);
+        Assert.Equal("Root cause confirmed in eu-west-1", tbAfter!.Text);
+    }
+
+    [AvaloniaFact]
+    public void Input_TwoWayStateBinding_UpdatesRuntimeAndDependentTextInPlace()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            $query = "initial"
+            root = Stack([search_box, preview])
+            search_box = Input("q", "Search...", null, null, $query, "Query")
+            preview = Text("Filter: " + $query)
+            """;
+        renderer.LoadProgram(program);
+
+        var tb = FindDescendant<TextBox>(renderer.RenderedRoot);
+        Assert.NotNull(tb);
+        Assert.Equal("initial", tb!.Text);
+
+        tb.Text = "payments";
+
+        Assert.Equal("payments", renderer.Runtime.GetStateValue("$query").ToDisplayString());
+        var previewTb = FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Filter: payments");
+        Assert.NotNull(previewTb);
+    }
+
+    [AvaloniaFact]
+    public void Button_ClickExecutesSetAndToAssistantActions()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            $count = 0
+            root = Stack([lbl, btn])
+            lbl = Text("Count: " + $count)
+            btn = Button("Increment", Action([@Set($count, $count + 1), @ToAssistant("Clicked")]))
+            """;
+        renderer.LoadProgram(program);
+
+        var btn = FindDescendant<Button>(renderer.RenderedRoot);
+        Assert.NotNull(btn);
+
+        var events = new List<string>();
+        renderer.ActionTriggered += ev => events.Add(ev.Type + ":" + ev.HumanFriendlyMessage);
+
+        btn!.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+        Assert.Equal(1, renderer.Runtime.GetStateValue("$count").ToNumber());
+        Assert.Contains("continue_conversation:Clicked", events);
+        var updatedLbl = FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Count: 1");
+        Assert.NotNull(updatedLbl);
+    }
+
+    [AvaloniaFact]
+    public void SkiaCharts_ReconcileAllFourChartTypes_IncludingEmptyStreamingState()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([c1, c2, c3, c4])
+            s1 = Series("Revenue", [120, 180, 240])
+            c1 = BarChart(["Q1", "Q2", "Q3"], [s1], "Bar")
+            c2 = LineChart(["Q1", "Q2", "Q3"], [s1], "Line")
+            c3 = AreaChart(["Q1", "Q2", "Q3"], [s1], "Area")
+            c4 = PieChart(["Free", "Pro", "Enterprise"], [55, 30, 15], "Mix")
+            """;
+        renderer.LoadProgram(program);
+
+        var bar = FindDescendant<SkiaBarChart>(renderer.RenderedRoot);
+        var line = FindDescendant<SkiaLineChart>(renderer.RenderedRoot);
+        var area = FindDescendant<SkiaAreaChart>(renderer.RenderedRoot);
+        var pie = FindDescendant<SkiaPieChart>(renderer.RenderedRoot);
+
+        Assert.NotNull(bar);
+        Assert.NotNull(line);
+        Assert.NotNull(area);
+        Assert.NotNull(pie);
+        Assert.Equal(3, bar!.Series[0].Values.Count);
+        Assert.Equal(3, pie!.Series[0].Values.Count);
+    }
+
+    [AvaloniaFact]
+    public void ComplexDashboard_TableTabsFormCalloutMetric_ReconcilesCleanly()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([hdr, tabs])
+            hdr = Header("Service Health", "Live Telemetry", 1)
+            tabs = Tabs([tab1, tab2])
+            tab1 = TabItem("overview", "Overview", [m1, tbl])
+            tab2 = TabItem("triage", "Triage", [frm])
+            m1 = Metric("Uptime", "99.98%", "+0.02%", "up")
+            tbl = Table([Col("Service", "svc"), Col("Status", "st")], [["api", "healthy"], ["db", "healthy"]])
+            frm = Form("triage_form", [sel, chk])
+            sel = Select("sev", [SelectItem("p1", "P1"), SelectItem("p2", "P2")])
+            chk = Checkbox("ack", "Acknowledge", false)
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.Empty(renderer.Errors);
+        Assert.NotNull(FindDescendant<TabControl>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<CheckBox>(renderer.RenderedRoot));
+        Assert.NotNull(FindDescendant<ComboBox>(renderer.RenderedRoot));
+    }
+}

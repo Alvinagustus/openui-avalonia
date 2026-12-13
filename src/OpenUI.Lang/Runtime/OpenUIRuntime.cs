@@ -25,7 +25,7 @@ public sealed class OpenUIRuntime
 {
     private readonly LibrarySpec _library;
     private readonly Evaluator _evaluator;
-    private readonly StreamingParser _streamingParser = new();
+    private StreamingParser _streamingParser = new();
 
     private readonly Dictionary<string, OpenUIValue> _stateStore = new(StringComparer.Ordinal);
     private readonly Dictionary<string, OpenUIValue> _stateDefaults = new(StringComparer.Ordinal);
@@ -44,6 +44,9 @@ public sealed class OpenUIRuntime
     public IToolProvider? ToolProvider { get; set; }
     public List<HostActionEvent> EmittedEvents { get; } = new();
     public List<ToolCallRecord> ToolCalls { get; } = new();
+
+    public event Action<EvaluationResult>? StateChanged;
+    public event Action<HostActionEvent>? ActionEmitted;
 
     public IReadOnlyDictionary<string, OpenUIValue> StateStore => _stateStore;
     public EvaluationResult? CurrentResult => _lastEval;
@@ -90,6 +93,63 @@ public sealed class OpenUIRuntime
     {
         _stateStore[stateName] = value;
         ReEvaluate(runQueries: true);
+    }
+
+    public OpenUIValue GetStateValue(string stateName)
+    {
+        return _stateStore.TryGetValue(stateName, out var v) ? v : OpenUIValue.Null;
+    }
+
+    public OpenUIValue? GetFormFieldValue(string? formName, string fieldName)
+    {
+        if (formName != null)
+        {
+            if (_formFields.TryGetValue(formName, out var dict) && dict.TryGetValue(fieldName, out var entry))
+                return entry.Value;
+            return null;
+        }
+        return _pageFields.TryGetValue(fieldName, out var pv) ? pv : null;
+    }
+
+    public void SetFieldValue(string? statementId, string? formName, string fieldName, string componentType, string? boundState, OpenUIValue value)
+    {
+        if (!string.IsNullOrEmpty(boundState))
+        {
+            _stateStore[boundState] = value;
+        }
+        if (formName != null)
+        {
+            if (!_formFields.TryGetValue(formName, out var formDict))
+            {
+                formDict = new Dictionary<string, (OpenUIValue, string)>(StringComparer.Ordinal);
+                _formFields[formName] = formDict;
+            }
+            formDict[fieldName] = (value, componentType);
+        }
+        else if (!string.IsNullOrEmpty(fieldName))
+        {
+            _pageFields[fieldName] = value;
+        }
+        ReEvaluate(runQueries: true);
+    }
+
+    public void Reset()
+    {
+        _stateStore.Clear();
+        _stateDefaults.Clear();
+        _queryResults.Clear();
+        _mutationResults.Clear();
+        _lastQueryArgsJson.Clear();
+        _fieldIndex.Clear();
+        _pageFields.Clear();
+        _formFields.Clear();
+        EmittedEvents.Clear();
+        ToolCalls.Clear();
+        _currentSource = string.Empty;
+        _lastParse = null;
+        _lastEval = null;
+        _isStreaming = false;
+        _streamingParser = new StreamingParser();
     }
 
     public void SetUserFieldInput(string statementId, string value)
@@ -271,6 +331,7 @@ public sealed class OpenUIRuntime
             _lastEval = res;
         }
 
+        StateChanged?.Invoke(res);
         return res;
     }
 
@@ -432,7 +493,9 @@ public sealed class OpenUIRuntime
             }
         }
 
-        EmittedEvents.Add(new HostActionEvent(type, humanFriendlyMessage, pObj, formName, formState));
+        var ev = new HostActionEvent(type, humanFriendlyMessage, pObj, formName, formState);
+        EmittedEvents.Add(ev);
+        ActionEmitted?.Invoke(ev);
     }
 
     private void IndexFields(OpenUIComponent comp, string? currentForm)
@@ -443,7 +506,7 @@ public sealed class OpenUIRuntime
             nextForm = fn.ToDisplayString();
         }
 
-        if ((comp.Type == "Input" || comp.Type == "Select") && comp.StatementId != null
+        if ((comp.Type is "Input" or "Select" or "TextArea" or "Checkbox" or "Toggle") && comp.StatementId != null
             && comp.Props.TryGetValue("name", out var fieldName))
         {
             string? boundState = null;
