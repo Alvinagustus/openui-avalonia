@@ -1,0 +1,791 @@
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using OpenUI.Avalonia.Controls;
+using OpenUI.Avalonia.Demo.Scenarios;
+using OpenUI.Avalonia.Demo.Services;
+using OpenUI.Avalonia.Styling;
+using OpenUI.Lang.Evaluation;
+using OpenUI.Lang.Runtime;
+
+namespace OpenUI.Avalonia.Demo;
+
+public class MainWindow : Window
+{
+    private readonly OpenUIRenderer _renderer;
+    private readonly TextBox _sourceBox;
+    private readonly TextBlock _statusText;
+    private readonly TextBlock _scenarioDescText;
+    private readonly TextBlock _stateDumpText;
+    private readonly TextBlock _actionsDumpText;
+    private readonly TextBlock _errorsDumpText;
+    private readonly TabItem _errorsTab;
+    private readonly TabItem _actionsTab;
+
+    private readonly Button _streamBtn;
+    private readonly Button _pauseBtn;
+    private readonly Button _stepBtn;
+    private readonly Button _instantBtn;
+    private readonly Button _applySourceBtn;
+    private readonly Button _patchBtn;
+    private readonly Button _themeBtn;
+    private readonly ComboBox _speedCombo;
+
+    private readonly Border _topBarBorder;
+    private readonly Border _leftPaneBorder;
+    private readonly Border _rightCanvasBorder;
+    private readonly Border _inspectorBorder;
+    private readonly Border _livePanelBorder;
+    private readonly TextBox _livePromptBox;
+    private readonly Button _liveSendBtn;
+    private readonly TextBlock _liveStatusText;
+
+    private readonly List<Button> _scenarioButtons = new();
+    private readonly List<string> _actionLog = new();
+
+    private readonly DispatcherTimer _streamTimer;
+    private CancellationTokenSource? _liveCts;
+
+    private DemoScenario _activeScenario = DemoScenarios.All[0];
+    private bool _liveMode;
+    private string _streamTargetSource = string.Empty;
+    private int _streamCursor;
+    private bool _isPaused;
+    private int _charsPerTick = 24;
+
+    public MainWindow()
+    {
+        Title = "OpenUI.Avalonia — Native Skia Streaming Renderer";
+        Width = 1360;
+        Height = 840;
+        MinWidth = 980;
+        MinHeight = 640;
+
+        _renderer = new OpenUIRenderer
+        {
+            ThemeMode = OpenUIThemeMode.Dark
+        };
+        _renderer.Rendered += OnRendererUpdated;
+        _renderer.ActionTriggered += OnActionTriggered;
+
+        _streamTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(30)
+        };
+        _streamTimer.Tick += OnStreamTick;
+
+        // Top Bar
+        var titleBlock = new TextBlock
+        {
+            Text = "OpenUI.Avalonia",
+            FontSize = 18,
+            FontWeight = FontWeight.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var specBadge = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = "59/59 OpenUI 1.0 Spec • 33 Controls • Skia GPU",
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold
+            }
+        };
+
+        var scenarioBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        for (var i = 0; i < DemoScenarios.All.Count; i++)
+        {
+            var idx = i;
+            var sc = DemoScenarios.All[i];
+            var btn = new Button
+            {
+                Content = sc.Title,
+                Padding = new Thickness(10, 6),
+                FontSize = 12
+            };
+            btn.Click += (_, _) => SelectScenario(idx);
+            _scenarioButtons.Add(btn);
+            scenarioBar.Children.Add(btn);
+        }
+
+        var liveBtn = new Button
+        {
+            Content = "5. Live LLM",
+            Padding = new Thickness(10, 6),
+            FontSize = 12
+        };
+        liveBtn.Click += (_, _) => EnableLiveMode();
+        _scenarioButtons.Add(liveBtn);
+        scenarioBar.Children.Add(liveBtn);
+
+        _themeBtn = new Button
+        {
+            Content = "Light Mode",
+            Padding = new Thickness(10, 6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _themeBtn.Click += (_, _) => ToggleTheme();
+
+        var topGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto")
+        };
+        var brandStack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Margin = new Thickness(0, 0, 12, 0),
+            Children = { titleBlock, specBadge }
+        };
+        Grid.SetColumn(brandStack, 0);
+        Grid.SetColumn(scenarioBar, 2);
+        Grid.SetColumn(_themeBtn, 3);
+        topGrid.Children.Add(brandStack);
+        topGrid.Children.Add(scenarioBar);
+        topGrid.Children.Add(_themeBtn);
+
+        _topBarBorder = new Border
+        {
+            Padding = new Thickness(14, 10),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = topGrid
+        };
+
+        // Left Pane: Controls + Live Panel + Source Editor
+        _streamBtn = new Button { Content = "Stream", Padding = new Thickness(10, 5), FontSize = 12 };
+        _streamBtn.Click += (_, _) => StartStreamingFromBeginning();
+
+        _pauseBtn = new Button { Content = "Pause", Padding = new Thickness(10, 5), FontSize = 12, IsEnabled = false };
+        _pauseBtn.Click += (_, _) => TogglePause();
+
+        _stepBtn = new Button { Content = "Step", Padding = new Thickness(10, 5), FontSize = 12 };
+        _stepBtn.Click += (_, _) => StepStream();
+
+        _instantBtn = new Button { Content = "Instant", Padding = new Thickness(10, 5), FontSize = 12 };
+        _instantBtn.Click += (_, _) => LoadInstant();
+
+        _speedCombo = new ComboBox
+        {
+            FontSize = 12,
+            Width = 96,
+            ItemsSource = new[] { "Slow", "Normal", "Fast" },
+            SelectedIndex = 1
+        };
+        _speedCombo.SelectionChanged += (_, _) => UpdateSpeed();
+
+        _applySourceBtn = new Button { Content = "Apply Source", Padding = new Thickness(10, 5), FontSize = 12 };
+        _applySourceBtn.Click += (_, _) => ApplyEditedSource();
+
+        _patchBtn = new Button
+        {
+            Content = "Apply Edit Patch",
+            Padding = new Thickness(10, 5),
+            FontSize = 12,
+            IsEnabled = false
+        };
+        _patchBtn.Click += (_, _) => ApplyScenarioPatch();
+
+        var transportWrap = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal
+        };
+        foreach (var ctrl in new Control[] { _streamBtn, _pauseBtn, _stepBtn, _instantBtn, _speedCombo, _applySourceBtn, _patchBtn })
+        {
+            ctrl.Margin = new Thickness(0, 0, 6, 6);
+            transportWrap.Children.Add(ctrl);
+        }
+
+        _scenarioDescText = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        // Live LLM Panel
+        GatewayClient.IsConfigured(out var providerLabel);
+        _liveStatusText = new TextBlock
+        {
+            Text = providerLabel,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        };
+        _livePromptBox = new TextBox
+        {
+            Watermark = "e.g. Build a SaaS revenue dashboard with a bar chart, KPIs, and customer table",
+            Text = "Build a cloud cluster dashboard with 3 KPI metrics, a bar chart, and a service health table",
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        _liveSendBtn = new Button
+        {
+            Content = "Generate & Stream",
+            Padding = new Thickness(12, 6),
+            FontSize = 12
+        };
+        _liveSendBtn.Click += async (_, _) => await RunLiveGatewayAsync();
+
+        var liveInputRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto")
+        };
+        Grid.SetColumn(_livePromptBox, 0);
+        Grid.SetColumn(_liveSendBtn, 1);
+        liveInputRow.Children.Add(_livePromptBox);
+        liveInputRow.Children.Add(_liveSendBtn);
+
+        _livePanelBorder = new Border
+        {
+            IsVisible = false,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10),
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children = { _liveStatusText, liveInputRow }
+            }
+        };
+
+        _sourceBox = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Cascadia Code, Consolas, Courier New, monospace"),
+            FontSize = 12.5,
+            [ScrollViewer.HorizontalScrollBarVisibilityProperty] = ScrollBarVisibility.Auto,
+            [ScrollViewer.VerticalScrollBarVisibilityProperty] = ScrollBarVisibility.Auto
+        };
+
+        _scenarioDescText.Margin = new Thickness(0, 2, 0, 8);
+        _livePanelBorder.Margin = new Thickness(0, 0, 0, 8);
+
+        var leftGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*")
+        };
+        Grid.SetRow(transportWrap, 0);
+        Grid.SetRow(_scenarioDescText, 1);
+        Grid.SetRow(_livePanelBorder, 2);
+        Grid.SetRow(_sourceBox, 3);
+        leftGrid.Children.Add(transportWrap);
+        leftGrid.Children.Add(_scenarioDescText);
+        leftGrid.Children.Add(_livePanelBorder);
+        leftGrid.Children.Add(_sourceBox);
+
+        _leftPaneBorder = new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Child = leftGrid
+        };
+
+        // Right Pane: Live Skia Canvas + Inspector
+        _statusText = new TextBlock
+        {
+            Text = "Ready",
+            FontSize = 12,
+            FontWeight = FontWeight.Medium,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+
+        var canvasGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*")
+        };
+        Grid.SetRow(_statusText, 0);
+        Grid.SetRow(_renderer, 1);
+        canvasGrid.Children.Add(_statusText);
+        canvasGrid.Children.Add(_renderer);
+
+        _rightCanvasBorder = new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Child = canvasGrid
+        };
+
+        // Inspector Tabs
+        _stateDumpText = MakeInspectorTextBlock("(no $state variables)");
+        _actionsDumpText = MakeInspectorTextBlock("(no actions triggered yet)");
+        _errorsDumpText = MakeInspectorTextBlock("0 errors");
+
+        _actionsTab = new TabItem
+        {
+            Header = "Actions (0)",
+            Content = new ScrollViewer { Content = _actionsDumpText }
+        };
+        _errorsTab = new TabItem
+        {
+            Header = "Errors (0)",
+            Content = new ScrollViewer { Content = _errorsDumpText }
+        };
+
+        var inspectorTabs = new TabControl
+        {
+            Items =
+            {
+                new TabItem
+                {
+                    Header = "$state",
+                    Content = new ScrollViewer { Content = _stateDumpText }
+                },
+                _actionsTab,
+                _errorsTab
+            }
+        };
+
+        _inspectorBorder = new Border
+        {
+            Padding = new Thickness(8),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Child = inspectorTabs
+        };
+
+        var rightGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("72*,6,28*")
+        };
+        var rightSplitter = new GridSplitter
+        {
+            Height = 6,
+            ResizeDirection = GridResizeDirection.Rows,
+            Background = Brushes.Transparent
+        };
+        Grid.SetRow(_rightCanvasBorder, 0);
+        Grid.SetRow(rightSplitter, 1);
+        Grid.SetRow(_inspectorBorder, 2);
+        rightGrid.Children.Add(_rightCanvasBorder);
+        rightGrid.Children.Add(rightSplitter);
+        rightGrid.Children.Add(_inspectorBorder);
+
+        var mainSplit = new Grid
+        {
+            Margin = new Thickness(12),
+            ColumnDefinitions = new ColumnDefinitions("42*,6,58*")
+        };
+        var colSplitter = new GridSplitter
+        {
+            Width = 6,
+            ResizeDirection = GridResizeDirection.Columns,
+            Background = Brushes.Transparent
+        };
+        Grid.SetColumn(_leftPaneBorder, 0);
+        Grid.SetColumn(colSplitter, 1);
+        Grid.SetColumn(rightGrid, 2);
+        mainSplit.Children.Add(_leftPaneBorder);
+        mainSplit.Children.Add(colSplitter);
+        mainSplit.Children.Add(rightGrid);
+
+        var rootShell = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*")
+        };
+        Grid.SetRow(_topBarBorder, 0);
+        Grid.SetRow(mainSplit, 1);
+        rootShell.Children.Add(_topBarBorder);
+        rootShell.Children.Add(mainSplit);
+
+        Content = rootShell;
+
+        ApplyChromeTheme(OpenUITheme.Dark, specBadge);
+
+        Opened += (_, _) => SelectScenario(0);
+    }
+
+    private static TextBlock MakeInspectorTextBlock(string initial) => new()
+    {
+        Text = initial,
+        FontFamily = new FontFamily("Cascadia Code, Consolas, Courier New, monospace"),
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(6)
+    };
+
+    private void SelectScenario(int index)
+    {
+        CancelLiveStream();
+        _liveMode = false;
+        _livePanelBorder.IsVisible = false;
+        _activeScenario = DemoScenarios.All[index];
+
+        _scenarioDescText.Text = _activeScenario.Description;
+        _patchBtn.IsEnabled = _activeScenario.PatchSource != null;
+        _streamTargetSource = _activeScenario.Source.Replace("\r\n", "\n");
+
+        HighlightScenarioButton(index);
+        StartStreamingFromBeginning();
+    }
+
+    private void EnableLiveMode()
+    {
+        _streamTimer.Stop();
+        _liveMode = true;
+        _livePanelBorder.IsVisible = true;
+        _patchBtn.IsEnabled = false;
+        _scenarioDescText.Text = "Live SSE streaming from Thesys OpenUI Gateway or OpenAI-compatible endpoint.";
+        HighlightScenarioButton(_scenarioButtons.Count - 1);
+
+        GatewayClient.IsConfigured(out var label);
+        _liveStatusText.Text = label;
+    }
+
+    private void HighlightScenarioButton(int activeIdx)
+    {
+        var theme = OpenUITheme.ForMode(_renderer.ThemeMode);
+        for (var i = 0; i < _scenarioButtons.Count; i++)
+        {
+            var btn = _scenarioButtons[i];
+            if (i == activeIdx)
+            {
+                btn.Background = theme.Accent;
+                btn.Foreground = theme.AccentForeground;
+            }
+            else
+            {
+                btn.ClearValue(BackgroundProperty);
+                btn.ClearValue(ForegroundProperty);
+            }
+        }
+    }
+
+    private void StartStreamingFromBeginning()
+    {
+        _streamTimer.Stop();
+        _isPaused = false;
+        _pauseBtn.Content = "Pause";
+        _pauseBtn.IsEnabled = true;
+
+        if (_liveMode)
+        {
+            _streamTargetSource = _sourceBox.Text ?? string.Empty;
+        }
+
+        _streamCursor = 0;
+        _actionLog.Clear();
+        _actionsDumpText.Text = "(no actions triggered yet)";
+        _actionsTab.Header = "Actions (0)";
+
+        _renderer.Reset();
+        _sourceBox.Text = string.Empty;
+        _statusText.Text = "Streaming 0 / " + _streamTargetSource.Length + " chars...";
+        _streamTimer.Start();
+    }
+
+    private void TogglePause()
+    {
+        if (_streamCursor >= _streamTargetSource.Length) return;
+
+        _isPaused = !_isPaused;
+        if (_isPaused)
+        {
+            _streamTimer.Stop();
+            _pauseBtn.Content = "Resume";
+            _statusText.Text = $"Paused at {_streamCursor} / {_streamTargetSource.Length} chars";
+        }
+        else
+        {
+            _pauseBtn.Content = "Pause";
+            _streamTimer.Start();
+        }
+    }
+
+    private void StepStream()
+    {
+        _streamTimer.Stop();
+        _isPaused = true;
+        _pauseBtn.Content = "Resume";
+
+        if (_streamCursor == 0 && _renderer.RenderedRoot == null)
+        {
+            _renderer.Reset();
+            _sourceBox.Text = string.Empty;
+        }
+
+        AdvanceStream(40);
+    }
+
+    private void LoadInstant()
+    {
+        _streamTimer.Stop();
+        _isPaused = false;
+        _pauseBtn.Content = "Pause";
+        _pauseBtn.IsEnabled = false;
+
+        var src = _liveMode ? (_sourceBox.Text ?? string.Empty) : _streamTargetSource;
+        _streamCursor = src.Length;
+        _sourceBox.Text = src;
+        _renderer.Reset();
+        _renderer.LoadProgram(src);
+        _statusText.Text = $"Rendered (instant) • {_renderer.Errors.Count} error(s)";
+    }
+
+    private void ApplyEditedSource()
+    {
+        _streamTimer.Stop();
+        _isPaused = false;
+        _pauseBtn.Content = "Pause";
+        _pauseBtn.IsEnabled = false;
+
+        var text = _sourceBox.Text ?? string.Empty;
+        _streamTargetSource = text;
+        _streamCursor = text.Length;
+        _renderer.Reset();
+        _renderer.LoadProgram(text);
+        _statusText.Text = $"Applied edited source • {_renderer.Errors.Count} error(s)";
+    }
+
+    private void ApplyScenarioPatch()
+    {
+        if (_activeScenario.PatchSource == null) return;
+        _streamTimer.Stop();
+        _isPaused = false;
+        _pauseBtn.Content = "Pause";
+        _pauseBtn.IsEnabled = false;
+
+        // If still mid-stream, finish loading base first before patching
+        if (_streamCursor < _streamTargetSource.Length)
+        {
+            _renderer.Reset();
+            _renderer.LoadProgram(_streamTargetSource);
+        }
+
+        var patch = _activeScenario.PatchSource.Replace("\r\n", "\n");
+        _renderer.ApplyPatch(patch);
+        _sourceBox.Text = _renderer.Runtime.CurrentSource;
+        _streamCursor = _sourceBox.Text.Length;
+        _statusText.Text = $"Edit-mode patch applied (TextBox focus/text preserved) • {_renderer.Errors.Count} error(s)";
+    }
+
+    private void UpdateSpeed()
+    {
+        switch (_speedCombo.SelectedIndex)
+        {
+            case 0:
+                _charsPerTick = 10;
+                _streamTimer.Interval = TimeSpan.FromMilliseconds(45);
+                break;
+            case 2:
+                _charsPerTick = 60;
+                _streamTimer.Interval = TimeSpan.FromMilliseconds(20);
+                break;
+            default:
+                _charsPerTick = 24;
+                _streamTimer.Interval = TimeSpan.FromMilliseconds(30);
+                break;
+        }
+    }
+
+    private void OnStreamTick(object? sender, EventArgs e)
+    {
+        AdvanceStream(_charsPerTick);
+    }
+
+    private void AdvanceStream(int count)
+    {
+        if (_streamCursor >= _streamTargetSource.Length)
+        {
+            _streamTimer.Stop();
+            _pauseBtn.IsEnabled = false;
+            _renderer.EndStream();
+            _statusText.Text = $"Stream complete ({_streamTargetSource.Length} chars) • {_renderer.Errors.Count} error(s)";
+            return;
+        }
+
+        var len = Math.Min(count, _streamTargetSource.Length - _streamCursor);
+        var chunk = _streamTargetSource.Substring(_streamCursor, len);
+        _streamCursor += len;
+
+        _sourceBox.Text = _streamTargetSource.Substring(0, _streamCursor);
+        _sourceBox.CaretIndex = _sourceBox.Text.Length;
+
+        _renderer.PushChunk(chunk);
+
+        if (_streamCursor >= _streamTargetSource.Length)
+        {
+            _streamTimer.Stop();
+            _pauseBtn.IsEnabled = false;
+            _renderer.EndStream();
+            _statusText.Text = $"Stream complete ({_streamTargetSource.Length} chars) • {_renderer.Errors.Count} error(s)";
+        }
+        else
+        {
+            _statusText.Text = $"Streaming {_streamCursor} / {_streamTargetSource.Length} chars...";
+        }
+    }
+
+    private async Task RunLiveGatewayAsync()
+    {
+        var prompt = _livePromptBox.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+
+        CancelLiveStream();
+        _liveCts = new CancellationTokenSource();
+        var ct = _liveCts.Token;
+
+        _liveSendBtn.IsEnabled = false;
+        _renderer.Reset();
+        _sourceBox.Text = string.Empty;
+        _statusText.Text = "Connecting to LLM gateway...";
+
+        var sb = new StringBuilder();
+        try
+        {
+            await GatewayClient.StreamAsync(prompt, chunk =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    sb.Append(chunk);
+                    _sourceBox.Text = sb.ToString();
+                    _sourceBox.CaretIndex = _sourceBox.Text.Length;
+                    _renderer.PushChunk(chunk);
+                    _statusText.Text = $"Live LLM streaming ({sb.Length} chars)...";
+                });
+            }, ct);
+
+            _renderer.EndStream();
+            _streamTargetSource = sb.ToString();
+            _streamCursor = _streamTargetSource.Length;
+            _statusText.Text = $"Live stream complete ({sb.Length} chars) • {_renderer.Errors.Count} error(s)";
+        }
+        catch (OperationCanceledException)
+        {
+            _statusText.Text = "Live stream cancelled.";
+        }
+        catch (Exception ex)
+        {
+            _statusText.Text = "Gateway error: " + ex.Message;
+        }
+        finally
+        {
+            _liveSendBtn.IsEnabled = true;
+        }
+    }
+
+    private void CancelLiveStream()
+    {
+        if (_liveCts != null)
+        {
+            _liveCts.Cancel();
+            _liveCts.Dispose();
+            _liveCts = null;
+        }
+    }
+
+    private void OnRendererUpdated(EvaluationResult res)
+    {
+        // Update $state dump
+        var state = _renderer.Runtime.StateStore;
+        if (state.Count == 0)
+        {
+            _stateDumpText.Text = "(no $state variables)";
+        }
+        else
+        {
+            var sb = new StringBuilder();
+            foreach (var kv in state)
+            {
+                sb.AppendLine($"{kv.Key} = {kv.Value.ToJsonNode()?.ToJsonString() ?? "null"}");
+            }
+            _stateDumpText.Text = sb.ToString().TrimEnd();
+        }
+
+        // Update Errors dump
+        _errorsTab.Header = $"Errors ({res.Errors.Count})";
+        if (res.Errors.Count == 0)
+        {
+            _errorsDumpText.Text = "0 errors";
+        }
+        else
+        {
+            var sb = new StringBuilder();
+            foreach (var err in res.Errors)
+            {
+                sb.AppendLine($"[{err.Code}] ({err.StatementId ?? "?"}) {err.Message}");
+            }
+            _errorsDumpText.Text = sb.ToString().TrimEnd();
+        }
+    }
+
+    private void OnActionTriggered(HostActionEvent ev)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {ev.Type}: \"{ev.HumanFriendlyMessage}\" | form={ev.FormName ?? "-"} | state={ev.FormState.ToJsonString()}";
+        _actionLog.Insert(0, line);
+        _actionsTab.Header = $"Actions ({_actionLog.Count})";
+        _actionsDumpText.Text = string.Join(Environment.NewLine, _actionLog);
+    }
+
+    private void ToggleTheme()
+    {
+        var next = _renderer.ThemeMode == OpenUIThemeMode.Dark
+            ? OpenUIThemeMode.Light
+            : OpenUIThemeMode.Dark;
+
+        _renderer.ThemeMode = next;
+        _themeBtn.Content = next == OpenUIThemeMode.Dark ? "Light Mode" : "Dark Mode";
+
+        if (Application.Current != null)
+        {
+            Application.Current.RequestedThemeVariant = next == OpenUIThemeMode.Dark
+                ? ThemeVariant.Dark
+                : ThemeVariant.Light;
+        }
+
+        ApplyChromeTheme(OpenUITheme.ForMode(next), null);
+
+        var activeIdx = _liveMode ? _scenarioButtons.Count - 1 : DemoScenarios.All.ToList().IndexOf(_activeScenario);
+        if (activeIdx >= 0) HighlightScenarioButton(activeIdx);
+    }
+
+    private void ApplyChromeTheme(OpenUITheme theme, Border? specBadge)
+    {
+        Background = theme.SurfaceBackground;
+        _topBarBorder.Background = theme.CardBackground;
+        _topBarBorder.BorderBrush = theme.BorderBrush;
+
+        _leftPaneBorder.Background = theme.CardBackground;
+        _leftPaneBorder.BorderBrush = theme.BorderBrush;
+
+        _rightCanvasBorder.Background = theme.CardBackground;
+        _rightCanvasBorder.BorderBrush = theme.BorderBrush;
+
+        _inspectorBorder.Background = theme.CardBackground;
+        _inspectorBorder.BorderBrush = theme.BorderBrush;
+
+        _livePanelBorder.Background = theme.SunkBackground;
+        _livePanelBorder.BorderBrush = theme.BorderBrush;
+
+        _scenarioDescText.Foreground = theme.TextSecondary;
+        _statusText.Foreground = theme.TextSecondary;
+        _liveStatusText.Foreground = theme.TextMuted;
+
+        if (specBadge != null)
+        {
+            specBadge.Background = theme.InfoBg;
+            specBadge.BorderBrush = theme.InfoBorder;
+            specBadge.BorderThickness = new Thickness(1);
+            if (specBadge.Child is TextBlock tb)
+            {
+                tb.Foreground = theme.InfoText;
+            }
+        }
+    }
+}
