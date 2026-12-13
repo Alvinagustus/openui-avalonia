@@ -482,7 +482,19 @@ public class MainWindow : Window
             SelectScenario(0);
             if (_autoTour)
             {
-                _ = RunAutoTourAsync();
+                _ = DemoAutoTour.RunAsync(new AutoTourHooks(
+                    _renderer,
+                    _speedCombo,
+                    _inspectorTabs,
+                    _livePromptBox,
+                    SelectScenario,
+                    LoadInstant,
+                    ApplyScenarioPatch,
+                    ToggleTheme,
+                    EnableLiveMode,
+                    RunLiveGatewayAsync,
+                    RunFixErrorsAsync,
+                    Close));
             }
         };
     }
@@ -957,124 +969,5 @@ public class MainWindow : Window
                 tb.Foreground = theme.InfoText;
             }
         }
-    }
-
-    private async Task RunAutoTourAsync()
-    {
-        try
-        {
-            // Beat 1: Scenario 1 — Streaming Dashboard (0.0s - 10.5s)
-            _speedCombo.SelectedIndex = 0; // Slow so Skia charts visibly stream
-            await Task.Delay(7500);
-            ToggleTheme(); // Light Mode
-            await Task.Delay(1800);
-            ToggleTheme(); // Dark Mode
-            await Task.Delay(1200);
-
-            // Beat 2: Scenario 2 — Interactive Triage (10.5s - 20.5s)
-            _speedCombo.SelectedIndex = 1; // Normal
-            SelectScenario(1);
-            await Task.Delay(2800);
-            var triageInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
-            if (triageInput != null)
-            {
-                triageInput.Focus();
-                await TypeSlowlyAsync(triageInput, "DB pool exhausted in eu-west-1", 40);
-            }
-            await Task.Delay(500);
-            var toggle = FindDescendant<ToggleSwitch>(_renderer.RenderedRoot);
-            if (toggle != null) toggle.IsChecked = true;
-            await Task.Delay(500);
-            var submitBtn = FindDescendant<Button>(_renderer.RenderedRoot, b => b.Content?.ToString() == "Submit Triage");
-            submitBtn?.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            await Task.Delay(600);
-            _inspectorTabs.SelectedIndex = 1; // Actions tab
-            await Task.Delay(2200);
-
-            // Beat 3: Scenario 3 — Edit-Mode Patch (20.5s - 31.5s)
-            _inspectorTabs.SelectedIndex = 0; // $state tab
-            SelectScenario(2);
-            LoadInstant();
-            await Task.Delay(800);
-            var patchInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
-            if (patchInput != null)
-            {
-                patchInput.Focus();
-                await TypeSlowlyAsync(patchInput, "Preserved across live patch!", 45);
-            }
-            await Task.Delay(1600);
-            ApplyScenarioPatch();
-            await Task.Delay(3000);
-
-            // Beat 4: Scenario 5 — Live OpenUI Gateway + Photo Gallery + Fix Errors
-            _inspectorTabs.SelectedIndex = 0;
-            EnableLiveMode();
-            await Task.Delay(900);
-            _livePromptBox.Text = "Build a concise Punch the viral Japanese monkey showcase with 2 real photos, 3 viral Metrics, and a BarChart";
-            var liveTask = RunLiveGatewayAsync();
-            await Task.WhenAny(liveTask, Task.Delay(90000));
-            await Task.Delay(5000); // Allow async Image downloads to render real photos
-
-            if (_renderer.Errors.Count > 0)
-            {
-                _inspectorTabs.SelectedIndex = 2; // Errors tab
-                await Task.Delay(1500);
-                var fixTask = RunFixErrorsAsync();
-                await Task.WhenAny(fixTask, Task.Delay(45000));
-                await Task.Delay(2500);
-            }
-
-            Close();
-        }
-        catch
-        {
-            // Never crash auto-tour
-        }
-    }
-
-    private static async Task TypeSlowlyAsync(TextBox tb, string text, int delayMs)
-    {
-        tb.Text = string.Empty;
-        foreach (var ch in text)
-        {
-            tb.Text = (tb.Text ?? string.Empty) + ch;
-            tb.CaretIndex = tb.Text.Length;
-            await Task.Delay(delayMs);
-        }
-    }
-
-    private static T? FindDescendant<T>(Control? root, Func<T, bool>? predicate = null) where T : Control
-    {
-        if (root is T match && (predicate == null || predicate(match)))
-            return match;
-
-        if (root is Panel p)
-        {
-            foreach (var child in p.Children)
-            {
-                var found = FindDescendant(child, predicate);
-                if (found != null) return found;
-            }
-        }
-        else if (root is Decorator dec && dec.Child != null)
-        {
-            return FindDescendant(dec.Child, predicate);
-        }
-        else if (root is ContentControl cc && cc.Content is Control cChild)
-        {
-            return FindDescendant(cChild, predicate);
-        }
-        else if (root is TabControl tc)
-        {
-            foreach (var item in tc.Items)
-            {
-                if (item is TabItem ti && ti.Content is Control tiChild)
-                {
-                    var found = FindDescendant(tiChild, predicate);
-                    if (found != null) return found;
-                }
-            }
-        }
-        return null;
     }
 }
