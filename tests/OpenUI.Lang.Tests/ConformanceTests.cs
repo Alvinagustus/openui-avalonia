@@ -69,9 +69,26 @@ public class ConformanceTests
         }
     }
 
+    public static IEnumerable<object[]> InteractionFixtures()
+    {
+        var root = FixturesRoot;
+        foreach (var areaDir in Directory.GetDirectories(root).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            var area = Path.GetFileName(areaDir);
+            foreach (var caseDir in Directory.GetDirectories(areaDir).OrderBy(d => d, StringComparer.Ordinal))
+            {
+                var name = Path.GetFileName(caseDir);
+                if (File.Exists(Path.Combine(caseDir, "interactions.json")))
+                {
+                    yield return new object[] { area, name, caseDir };
+                }
+            }
+        }
+    }
+
     [Theory]
     [MemberData(nameof(AllFixtures))]
-    public async Task FixturePasses(string area, string name, string caseDir)
+    public void FixturePasses(string area, string name, string caseDir)
     {
         var library = LoadTestLibrary();
 
@@ -159,11 +176,61 @@ public class ConformanceTests
                 $"{area}/{name} roundtrip mismatch:\nSerialized:\n{serialized}\nActual:\n{reEval.Root?.ToJsonNode()?.ToJsonString()}");
         }
 
-        // Level 2: Interactions
-        if (File.Exists(interactionsPath))
+        // Level-2 interactions are executed in InteractionFixturePasses.
+    }
+
+    [Theory]
+    [MemberData(nameof(InteractionFixtures))]
+    public async Task InteractionFixturePasses(string area, string name, string caseDir)
+    {
+        var library = LoadTestLibrary();
+        var interactionsPath = Path.Combine(caseDir, "interactions.json");
+        var inputPath = Path.Combine(caseDir, "input.oui");
+        await RunInteractionsFixtureAsync(interactionsPath, File.ReadAllText(inputPath), library, $"{area}/{name}");
+    }
+
+    [Fact]
+    public void EveryPrefixByteChaos_AllFixturesStreamWithoutCrashing()
+    {
+        var library = LoadTestLibrary();
+        var totalPrefixes = 0;
+
+        foreach (var row in AllFixtures())
         {
-            await RunInteractionsFixtureAsync(interactionsPath, File.ReadAllText(inputPath), library, $"{area}/{name}");
+            var caseDir = (string)row[2];
+            var inputPath = Path.Combine(caseDir, "input.oui");
+            var chunksPath = Path.Combine(caseDir, "chunks.json");
+
+            string? text = null;
+            if (File.Exists(inputPath))
+            {
+                text = File.ReadAllText(inputPath);
+            }
+            else if (File.Exists(chunksPath))
+            {
+                var chunks = JsonSerializer.Deserialize<string[]>(File.ReadAllText(chunksPath))!;
+                text = string.Concat(chunks);
+            }
+
+            if (string.IsNullOrEmpty(text))
+                continue;
+
+            var sp = new StreamingParser();
+            var evaluator = new Evaluator(library, TestCustomFunctions);
+
+            for (var i = 0; i < text.Length; i++)
+            {
+                var parsed = sp.Push(text.Substring(i, 1));
+                evaluator.Evaluate(parsed, isStreaming: true);
+                totalPrefixes++;
+            }
+
+            var finalParsed = sp.EndStream();
+            evaluator.Evaluate(finalParsed, isStreaming: false);
         }
+
+        Assert.True(totalPrefixes > 5000, $"Expected > 5000 character prefixes tested, got {totalPrefixes}");
+        _output.WriteLine($"Tested {totalPrefixes} byte-level streaming prefixes with 0 crashes.");
     }
 
     private static void RunValidationFixture(string path)
