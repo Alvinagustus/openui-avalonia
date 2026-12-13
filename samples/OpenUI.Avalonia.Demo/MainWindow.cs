@@ -26,6 +26,7 @@ public class MainWindow : Window
     private readonly TextBlock _errorsDumpText;
     private readonly TabItem _errorsTab;
     private readonly TabItem _actionsTab;
+    private readonly TabControl _inspectorTabs;
 
     private readonly Button _streamBtn;
     private readonly Button _pauseBtn;
@@ -61,14 +62,21 @@ public class MainWindow : Window
     private int _streamCursor;
     private bool _isPaused;
     private int _charsPerTick = 24;
+    private readonly bool _autoTour;
 
-    public MainWindow()
+    public MainWindow(bool autoTour = false)
     {
+        _autoTour = autoTour;
         Title = "OpenUI.Avalonia — Native Skia Streaming Renderer";
-        Width = 1360;
-        Height = 840;
+        Width = autoTour ? 1280 : 1360;
+        Height = autoTour ? 720 : 840;
         MinWidth = 980;
         MinHeight = 640;
+        if (autoTour)
+        {
+            Position = new PixelPoint(80, 60);
+            Topmost = true;
+        }
 
         _renderer = new OpenUIRenderer
         {
@@ -348,7 +356,7 @@ public class MainWindow : Window
             Content = new ScrollViewer { Content = _errorsDumpText }
         };
 
-        var inspectorTabs = new TabControl
+        _inspectorTabs = new TabControl
         {
             Items =
             {
@@ -367,7 +375,7 @@ public class MainWindow : Window
             Padding = new Thickness(8),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            Child = inspectorTabs
+            Child = _inspectorTabs
         };
 
         var rightGrid = new Grid
@@ -418,7 +426,14 @@ public class MainWindow : Window
 
         ApplyChromeTheme(OpenUITheme.Dark, specBadge);
 
-        Opened += (_, _) => SelectScenario(0);
+        Opened += (_, _) =>
+        {
+            SelectScenario(0);
+            if (_autoTour)
+            {
+                _ = RunAutoTourAsync();
+            }
+        };
     }
 
     private static TextBlock MakeInspectorTextBlock(string initial) => new()
@@ -828,5 +843,120 @@ public class MainWindow : Window
                 tb.Foreground = theme.InfoText;
             }
         }
+    }
+
+    private async Task RunAutoTourAsync()
+    {
+        try
+        {
+            // Beat 1: Scenario 1 — Streaming Dashboard (0.0s - 14.5s)
+            _speedCombo.SelectedIndex = 0; // Slow so Skia charts visibly stream
+            await Task.Delay(10500);
+            ToggleTheme(); // Light Mode
+            await Task.Delay(2000);
+            ToggleTheme(); // Dark Mode
+            await Task.Delay(2000);
+
+            // Beat 2: Scenario 2 — Interactive Triage (14.5s - 27.5s)
+            _speedCombo.SelectedIndex = 1; // Normal
+            SelectScenario(1);
+            await Task.Delay(3200);
+            var triageInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
+            if (triageInput != null)
+            {
+                triageInput.Focus();
+                await TypeSlowlyAsync(triageInput, "DB pool exhausted in eu-west-1", 45);
+            }
+            await Task.Delay(600);
+            var toggle = FindDescendant<ToggleSwitch>(_renderer.RenderedRoot);
+            if (toggle != null) toggle.IsChecked = true;
+            await Task.Delay(600);
+            var submitBtn = FindDescendant<Button>(_renderer.RenderedRoot, b => b.Content?.ToString() == "Submit Triage");
+            submitBtn?.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(800);
+            _inspectorTabs.SelectedIndex = 1; // Actions tab
+            await Task.Delay(3200);
+
+            // Beat 3: Scenario 3 — Edit-Mode Patch (27.5s - 41.5s)
+            _inspectorTabs.SelectedIndex = 0; // $state tab
+            SelectScenario(2);
+            LoadInstant();
+            await Task.Delay(900);
+            var patchInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
+            if (patchInput != null)
+            {
+                patchInput.Focus();
+                await TypeSlowlyAsync(patchInput, "Preserved across live patch!", 50);
+            }
+            await Task.Delay(2200);
+            ApplyScenarioPatch();
+            await Task.Delay(3800);
+
+            // Beat 4: Scenario 4 — Error Recovery (41.5s - 49.5s)
+            SelectScenario(3);
+            LoadInstant();
+            _inspectorTabs.SelectedIndex = 2; // Errors tab
+            await Task.Delay(6500);
+
+            // Beat 5: Scenario 5 — Live OpenUI Gateway LLM (49.5s - 68.0s)
+            _inspectorTabs.SelectedIndex = 0;
+            EnableLiveMode();
+            await Task.Delay(900);
+            var liveTask = RunLiveGatewayAsync();
+            await Task.WhenAny(liveTask, Task.Delay(17500));
+            await Task.Delay(1500);
+
+            Close();
+        }
+        catch
+        {
+            // Never crash auto-tour
+        }
+    }
+
+    private static async Task TypeSlowlyAsync(TextBox tb, string text, int delayMs)
+    {
+        tb.Text = string.Empty;
+        foreach (var ch in text)
+        {
+            tb.Text = (tb.Text ?? string.Empty) + ch;
+            tb.CaretIndex = tb.Text.Length;
+            await Task.Delay(delayMs);
+        }
+    }
+
+    private static T? FindDescendant<T>(Control? root, Func<T, bool>? predicate = null) where T : Control
+    {
+        if (root is T match && (predicate == null || predicate(match)))
+            return match;
+
+        if (root is Panel p)
+        {
+            foreach (var child in p.Children)
+            {
+                var found = FindDescendant(child, predicate);
+                if (found != null) return found;
+            }
+        }
+        else if (root is Decorator dec && dec.Child != null)
+        {
+            return FindDescendant(dec.Child, predicate);
+        }
+        else if (root is ContentControl cc && cc.Content is Control cChild)
+        {
+            return FindDescendant(cChild, predicate);
+        }
+        else if (root is TabControl tc)
+        {
+            foreach (var item in tc.Items)
+            {
+                if (item is TabItem ti && ti.Content is Control tiChild)
+                {
+                    var found = FindDescendant(tiChild, predicate);
+                    if (found != null) return found;
+                }
+            }
+        }
+        return null;
     }
 }
