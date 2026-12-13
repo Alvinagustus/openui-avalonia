@@ -134,7 +134,7 @@ internal sealed class FormAdapter : IComponentAdapter
     {
         if (control is not StackPanel panel) return;
         var formName = node.GetString("name", "form");
-        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), AdapterHelpers.NodeKey(node, "form"), formNameOverride: formName);
+        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), ctx.CurrentPath, formNameOverride: formName);
     }
 }
 
@@ -162,7 +162,7 @@ internal sealed class FormControlAdapter : IComponentAdapter
         }
         if (panel.Children[1] is StackPanel host)
         {
-            ctx.ReconcilePanelChildren(host, node.GetComponents("children"), AdapterHelpers.NodeKey(node, "fc"));
+            ctx.ReconcilePanelChildren(host, node.GetComponents("children"), ctx.CurrentPath);
         }
         if (panel.Children[2] is TextBlock hint)
         {

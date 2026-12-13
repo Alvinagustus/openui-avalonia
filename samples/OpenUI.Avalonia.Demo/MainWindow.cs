@@ -49,6 +49,10 @@ public class MainWindow : Window
     private readonly List<string> _actionLog = new();
 
     private readonly DispatcherTimer _streamTimer;
+    private readonly DispatcherTimer _liveFlushTimer;
+    private readonly object _liveChunkLock = new();
+    private readonly StringBuilder _livePendingChunks = new();
+    private readonly StringBuilder _liveFullSource = new();
     private CancellationTokenSource? _liveCts;
 
     private DemoScenario _activeScenario = DemoScenarios.All[0];
@@ -78,6 +82,12 @@ public class MainWindow : Window
             Interval = TimeSpan.FromMilliseconds(30)
         };
         _streamTimer.Tick += OnStreamTick;
+
+        _liveFlushTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(40)
+        };
+        _liveFlushTimer.Tick += (_, _) => FlushLiveChunks();
 
         // Top Bar
         var titleBlock = new TextBlock
@@ -632,6 +642,30 @@ public class MainWindow : Window
         }
     }
 
+    private void FlushLiveChunks()
+    {
+        string batch;
+        lock (_liveChunkLock)
+        {
+            if (_livePendingChunks.Length == 0) return;
+            batch = _livePendingChunks.ToString();
+            _livePendingChunks.Clear();
+        }
+
+        try
+        {
+            _liveFullSource.Append(batch);
+            _sourceBox.Text = _liveFullSource.ToString();
+            _sourceBox.CaretIndex = _sourceBox.Text.Length;
+            _renderer.PushChunk(batch);
+            _statusText.Text = $"Live LLM streaming ({_liveFullSource.Length} chars)...";
+        }
+        catch (Exception ex)
+        {
+            _statusText.Text = "Render error: " + ex.Message;
+        }
+    }
+
     private async Task RunLiveGatewayAsync()
     {
         var prompt = _livePromptBox.Text?.Trim();
@@ -641,30 +675,35 @@ public class MainWindow : Window
         _liveCts = new CancellationTokenSource();
         var ct = _liveCts.Token;
 
+        lock (_liveChunkLock)
+        {
+            _livePendingChunks.Clear();
+        }
+        _liveFullSource.Clear();
+
         _liveSendBtn.IsEnabled = false;
         _renderer.Reset();
         _sourceBox.Text = string.Empty;
-        _statusText.Text = "Connecting to LLM gateway...";
+        _statusText.Text = "Connecting to OpenUI Gateway...";
+        _liveFlushTimer.Start();
 
-        var sb = new StringBuilder();
         try
         {
             await GatewayClient.StreamAsync(prompt, chunk =>
             {
-                Dispatcher.UIThread.Post(() =>
+                lock (_liveChunkLock)
                 {
-                    sb.Append(chunk);
-                    _sourceBox.Text = sb.ToString();
-                    _sourceBox.CaretIndex = _sourceBox.Text.Length;
-                    _renderer.PushChunk(chunk);
-                    _statusText.Text = $"Live LLM streaming ({sb.Length} chars)...";
-                });
+                    _livePendingChunks.Append(chunk);
+                }
             }, ct);
 
+            _liveFlushTimer.Stop();
+            FlushLiveChunks();
+
             _renderer.EndStream();
-            _streamTargetSource = sb.ToString();
+            _streamTargetSource = _liveFullSource.ToString();
             _streamCursor = _streamTargetSource.Length;
-            _statusText.Text = $"Live stream complete ({sb.Length} chars) • {_renderer.Errors.Count} error(s)";
+            _statusText.Text = $"Live stream complete ({_liveFullSource.Length} chars) • {_renderer.Errors.Count} error(s)";
         }
         catch (OperationCanceledException)
         {
@@ -676,12 +715,14 @@ public class MainWindow : Window
         }
         finally
         {
+            _liveFlushTimer.Stop();
             _liveSendBtn.IsEnabled = true;
         }
     }
 
     private void CancelLiveStream()
     {
+        _liveFlushTimer.Stop();
         if (_liveCts != null)
         {
             _liveCts.Cancel();

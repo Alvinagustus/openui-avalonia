@@ -242,4 +242,39 @@ public class ReconcilerTests
         Assert.NotNull(FindDescendant<CheckBox>(renderer.RenderedRoot));
         Assert.NotNull(FindDescendant<ComboBox>(renderer.RenderedRoot));
     }
+
+    [AvaloniaFact]
+    public void VisualReconciler_NestedAnonymousCardsAndStacks_DoNotCollideOnVisualParent()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([
+              Card([Stack([Text("A"), Metric("M1", "10")])]),
+              Card([Stack([Text("B"), Metric("M2", "20")])])
+            ])
+            """;
+
+        for (var i = 0; i < program.Length; i += 12)
+        {
+            renderer.PushChunk(program.Substring(i, Math.Min(12, program.Length - i)));
+        }
+        renderer.EndStream();
+
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "A"));
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "B"));
+    }
+
+    [AvaloniaFact]
+    public void VisualReconciler_DuplicateNamedStatementReference_DoesNotCrashVisualTree()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([badge, badge])
+            badge = Tag("Live", "success")
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.NotNull(renderer.RenderedRoot);
+        Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Live"));
+    }
 }

@@ -141,6 +141,10 @@ public class OpenUIRenderer : UserControl
         var control = _reconciler.ReconcileRoot(res.Root, Runtime, theme, _isStreaming);
         if (!ReferenceEquals(_rootContainer.Child, control))
         {
+            if (control != null)
+            {
+                VisualReconciler.DetachFromParent(control, _rootContainer);
+            }
             _rootContainer.Child = control;
         }
 

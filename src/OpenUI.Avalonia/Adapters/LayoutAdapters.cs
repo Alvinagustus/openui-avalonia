@@ -54,7 +54,7 @@ internal sealed class StackAdapter : IComponentAdapter
             };
         }
 
-        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), AdapterHelpers.NodeKey(node, "stack"));
+        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), ctx.CurrentPath);
     }
 }
 
@@ -81,7 +81,7 @@ internal sealed class CardAdapter : IComponentAdapter
         border.Background = variant == "sunk" ? ctx.Theme.SunkBackground : ctx.Theme.CardBackground;
         border.BorderBrush = ctx.Theme.BorderBrush;
 
-        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), AdapterHelpers.NodeKey(node, "card"));
+        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), ctx.CurrentPath);
     }
 }
 
@@ -170,7 +170,7 @@ internal sealed class TabsAdapter : IComponentAdapter
         if (control is not TabControl tabControl) return;
 
         var items = node.GetComponents("items").ToList();
-        var parentKey = AdapterHelpers.NodeKey(node, "tabs");
+        var parentKey = ctx.CurrentPath;
 
         while (tabControl.Items.Count > items.Count)
         {
@@ -188,11 +188,13 @@ internal sealed class TabsAdapter : IComponentAdapter
                 existingTab.Header = headerText;
                 if (!ReferenceEquals(existingTab.Content, reconciled))
                 {
+                    VisualReconciler.DetachFromParent(reconciled, existingTab);
                     existingTab.Content = reconciled;
                 }
             }
             else
             {
+                VisualReconciler.DetachFromParent(reconciled, null);
                 tabControl.Items.Add(new TabItem
                 {
                     Header = headerText,
@@ -218,7 +220,7 @@ internal sealed class TabItemAdapter : IComponentAdapter
     public void Update(Control control, OpenUIComponent node, RenderContext ctx)
     {
         if (control is not StackPanel panel) return;
-        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), AdapterHelpers.NodeKey(node, "tabitem"));
+        ctx.ReconcilePanelChildren(panel, node.GetComponents("children"), ctx.CurrentPath);
     }
 }
 
@@ -235,7 +237,7 @@ internal sealed class ListAdapter : IComponentAdapter
         var items = node.GetComponents("items").ToList();
         if (items.Count > 0)
         {
-            ctx.ReconcilePanelChildren(panel, items, AdapterHelpers.NodeKey(node, "list"));
+            ctx.ReconcilePanelChildren(panel, items, ctx.CurrentPath);
             return;
         }
 

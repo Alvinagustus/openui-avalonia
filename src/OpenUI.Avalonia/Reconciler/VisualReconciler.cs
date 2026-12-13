@@ -40,6 +40,7 @@ public sealed class RenderContext
     public required HashSet<string> VisitedKeys { get; init; }
     public string? CurrentFormName { get; init; }
     public bool IsStreaming { get; init; }
+    public string CurrentPath { get; init; } = "root";
 
     public Control ReconcileChild(OpenUIComponent child, string parentKey, int index, string? formNameOverride = null)
     {
@@ -52,7 +53,8 @@ public sealed class RenderContext
                 Reconciler = Reconciler,
                 VisitedKeys = VisitedKeys,
                 CurrentFormName = formNameOverride,
-                IsStreaming = IsStreaming
+                IsStreaming = IsStreaming,
+                CurrentPath = CurrentPath
             };
 
         return Reconciler.ReconcileNode(child, parentKey, index, childCtx);
@@ -61,10 +63,15 @@ public sealed class RenderContext
     public void ReconcilePanelChildren(Panel panel, IEnumerable<OpenUIComponent> children, string parentKey, string? formNameOverride = null)
     {
         var desired = new List<Control>();
+        var desiredSet = new HashSet<Control>(ReferenceEqualityComparer.Instance);
         var idx = 0;
         foreach (var child in children)
         {
-            desired.Add(ReconcileChild(child, parentKey, idx++, formNameOverride));
+            var ctrl = ReconcileChild(child, parentKey, idx++, formNameOverride);
+            if (desiredSet.Add(ctrl))
+            {
+                desired.Add(ctrl);
+            }
         }
 
         if (panel.Children.Count == desired.Count)
@@ -81,7 +88,6 @@ public sealed class RenderContext
             if (identical) return;
         }
 
-        var desiredSet = new HashSet<Control>(desired, ReferenceEqualityComparer.Instance);
         for (var i = panel.Children.Count - 1; i >= 0; i--)
         {
             if (!desiredSet.Contains(panel.Children[i]))
@@ -103,6 +109,7 @@ public sealed class RenderContext
             {
                 panel.Children.RemoveAt(existingIdx);
             }
+            VisualReconciler.DetachFromParent(target, panel);
             panel.Children.Insert(i, target);
         }
 
@@ -164,13 +171,54 @@ public sealed class VisualReconciler
         return rootControl;
     }
 
+    internal static void DetachFromParent(Control control, object? intendedParent)
+    {
+        var parent = control.Parent;
+        if (parent == null || ReferenceEquals(parent, intendedParent)) return;
+
+        if (parent is Panel oldPanel)
+        {
+            oldPanel.Children.Remove(control);
+        }
+        else if (parent is Decorator oldDec && ReferenceEquals(oldDec.Child, control))
+        {
+            oldDec.Child = null;
+        }
+        else if (parent is ContentControl oldCc && ReferenceEquals(oldCc.Content, control))
+        {
+            oldCc.Content = null;
+        }
+    }
+
     internal Control ReconcileNode(OpenUIComponent node, string parentKey, int index, RenderContext ctx)
     {
-        var key = !string.IsNullOrEmpty(node.StatementId)
+        var baseKey = !string.IsNullOrEmpty(node.StatementId)
             ? $"{parentKey}/@{node.StatementId}:{node.Type}"
             : $"{parentKey}/#{index}:{node.Type}";
 
+        var key = baseKey;
+        if (ctx.VisitedKeys.Contains(key))
+        {
+            var dup = 1;
+            while (ctx.VisitedKeys.Contains($"{baseKey}~{dup}"))
+            {
+                dup++;
+            }
+            key = $"{baseKey}~{dup}";
+        }
+
         ctx.VisitedKeys.Add(key);
+
+        var nodeCtx = new RenderContext
+        {
+            Runtime = ctx.Runtime,
+            Theme = ctx.Theme,
+            Reconciler = ctx.Reconciler,
+            VisitedKeys = ctx.VisitedKeys,
+            CurrentFormName = ctx.CurrentFormName,
+            IsStreaming = ctx.IsStreaming,
+            CurrentPath = key
+        };
 
         var adapter = _registry.TryGet(node.Type, out var registered) && registered != null
             ? registered
@@ -178,12 +226,12 @@ public sealed class VisualReconciler
 
         if (_cache.TryGetValue(key, out var existing) && existing.Type == node.Type)
         {
-            adapter.Update(existing.Control, node, ctx);
+            adapter.Update(existing.Control, node, nodeCtx);
             return existing.Control;
         }
 
-        var created = adapter.Create(node, ctx);
-        adapter.Update(created, node, ctx);
+        var created = adapter.Create(node, nodeCtx);
+        adapter.Update(created, node, nodeCtx);
         _cache[key] = (node.Type, created);
         return created;
     }

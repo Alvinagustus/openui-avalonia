@@ -240,7 +240,7 @@ public sealed class SkiaLineChart : OpenUIChartControl
                 ? plot.Left + plot.Width / 2
                 : plot.Left + (i / (double)(Math.Max(1, pointCount - 1))) * plot.Width;
             var xFt = MakeText(Labels[i], 10, Theme.TextSecondary);
-            ctx.DrawText(xFt, new Point(Math.Clamp(x - xFt.Width / 2, plot.Left, plot.Right - xFt.Width), plot.Bottom + 5));
+            ctx.DrawText(xFt, new Point(Math.Clamp(x - xFt.Width / 2, plot.Left, Math.Max(plot.Left, plot.Right - xFt.Width)), plot.Bottom + 5));
         }
     }
 }
