@@ -1016,7 +1016,7 @@ public class MainWindow : Window
                 _livePromptBox.Text = "Build a showcase page for Punch the viral Japanese monkey with real photos, story tabs, and viral stats";
             }
             var liveTask = RunLiveGatewayAsync();
-            await Task.WhenAny(liveTask, Task.Delay(28000));
+            await Task.WhenAny(liveTask, Task.Delay(45000));
             await Task.Delay(4500); // Allow async Image downloads to render real photos
 
             if (_renderer.Errors.Count > 0)
