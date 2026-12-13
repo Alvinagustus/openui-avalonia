@@ -963,62 +963,70 @@ public class MainWindow : Window
     {
         try
         {
-            // Beat 1: Scenario 1 — Streaming Dashboard (0.0s - 14.5s)
+            // Beat 1: Scenario 1 — Streaming Dashboard (0.0s - 10.5s)
             _speedCombo.SelectedIndex = 0; // Slow so Skia charts visibly stream
-            await Task.Delay(10500);
+            await Task.Delay(7500);
             ToggleTheme(); // Light Mode
-            await Task.Delay(2000);
+            await Task.Delay(1800);
             ToggleTheme(); // Dark Mode
-            await Task.Delay(2000);
+            await Task.Delay(1200);
 
-            // Beat 2: Scenario 2 — Interactive Triage (14.5s - 27.5s)
+            // Beat 2: Scenario 2 — Interactive Triage (10.5s - 20.5s)
             _speedCombo.SelectedIndex = 1; // Normal
             SelectScenario(1);
-            await Task.Delay(3200);
+            await Task.Delay(2800);
             var triageInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
             if (triageInput != null)
             {
                 triageInput.Focus();
-                await TypeSlowlyAsync(triageInput, "DB pool exhausted in eu-west-1", 45);
+                await TypeSlowlyAsync(triageInput, "DB pool exhausted in eu-west-1", 40);
             }
-            await Task.Delay(600);
+            await Task.Delay(500);
             var toggle = FindDescendant<ToggleSwitch>(_renderer.RenderedRoot);
             if (toggle != null) toggle.IsChecked = true;
-            await Task.Delay(600);
+            await Task.Delay(500);
             var submitBtn = FindDescendant<Button>(_renderer.RenderedRoot, b => b.Content?.ToString() == "Submit Triage");
             submitBtn?.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            await Task.Delay(800);
+            await Task.Delay(600);
             _inspectorTabs.SelectedIndex = 1; // Actions tab
-            await Task.Delay(3200);
+            await Task.Delay(2200);
 
-            // Beat 3: Scenario 3 — Edit-Mode Patch (27.5s - 41.5s)
+            // Beat 3: Scenario 3 — Edit-Mode Patch (20.5s - 31.5s)
             _inspectorTabs.SelectedIndex = 0; // $state tab
             SelectScenario(2);
             LoadInstant();
-            await Task.Delay(900);
+            await Task.Delay(800);
             var patchInput = FindDescendant<TextBox>(_renderer.RenderedRoot);
             if (patchInput != null)
             {
                 patchInput.Focus();
-                await TypeSlowlyAsync(patchInput, "Preserved across live patch!", 50);
+                await TypeSlowlyAsync(patchInput, "Preserved across live patch!", 45);
             }
-            await Task.Delay(2200);
+            await Task.Delay(1600);
             ApplyScenarioPatch();
-            await Task.Delay(3800);
+            await Task.Delay(3000);
 
-            // Beat 4: Scenario 4 — Error Recovery (41.5s - 49.5s)
-            SelectScenario(3);
-            LoadInstant();
-            _inspectorTabs.SelectedIndex = 2; // Errors tab
-            await Task.Delay(6500);
-
-            // Beat 5: Scenario 5 — Live OpenUI Gateway LLM (49.5s - 68.0s)
+            // Beat 4: Scenario 5 — Live OpenUI Gateway + Photo Gallery + Fix Errors
             _inspectorTabs.SelectedIndex = 0;
             EnableLiveMode();
             await Task.Delay(900);
+            var photoChip = _livePresetButtons.FirstOrDefault(b => b.Content?.ToString() == "Photo Gallery");
+            if (photoChip != null)
+            {
+                _livePromptBox.Text = "Build a showcase page for Punch the viral Japanese monkey with real photos, story tabs, and viral stats";
+            }
             var liveTask = RunLiveGatewayAsync();
-            await Task.WhenAny(liveTask, Task.Delay(17500));
-            await Task.Delay(1500);
+            await Task.WhenAny(liveTask, Task.Delay(28000));
+            await Task.Delay(4500); // Allow async Image downloads to render real photos
+
+            if (_renderer.Errors.Count > 0)
+            {
+                _inspectorTabs.SelectedIndex = 2; // Errors tab
+                await Task.Delay(1500);
+                var fixTask = RunFixErrorsAsync();
+                await Task.WhenAny(fixTask, Task.Delay(16000));
+                await Task.Delay(2500);
+            }
 
             Close();
         }
