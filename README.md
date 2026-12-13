@@ -83,7 +83,7 @@ OpenUI Lang Stream (chunks / patches)
 ### 1. Run All Tests (85 / 85)
 
 ```bash
-git clone https://github.com/<your-handle>/openui-avalonia.git
+git clone https://github.com/Alvinagustus/openui-avalonia.git
 cd openui-avalonia
 dotnet test OpenUI.Avalonia.sln
 ```
