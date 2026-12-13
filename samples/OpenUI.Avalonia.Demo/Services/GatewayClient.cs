@@ -36,6 +36,7 @@ public static class GatewayClient
         - Callout(variant, title, description?)
         - ProgressBar(value, max?, label?)
         - CodeBlock(code, language?)
+        - Image(src, alt?, height?)
         - Table(columns, rows) with Col(label, key?)
         - Button(label, action?, variant?)
         - Form(name, children, buttons?)
@@ -50,6 +51,7 @@ public static class GatewayClient
         - AreaChart(labels, series, title?)
         - PieChart(labels, values, title?)
         Write `root` first, then define referenced statements below.
+        When the user asks for photos, pictures, or visual galleries, call the search_images tool first and use the returned image_url (or thumbnail_url) inside Image(src, alt, height) components. Prefer JPEG/PNG image URLs. Never draw ASCII art for photos.
         """;
 
     private static void EnsureDotEnvLoaded()
@@ -147,10 +149,20 @@ public static class GatewayClient
         return false;
     }
 
+    private const string SearchImagesUrl = "https://api.thesys.dev/v1/search/images";
+
+    private sealed class ToolCallAccumulator
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public StringBuilder Arguments { get; } = new();
+    }
+
     public static async Task StreamAsync(
         string userPrompt,
         Action<string> onChunk,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<string>? onStatus = null)
     {
         EnsureDotEnvLoaded();
 
@@ -170,77 +182,258 @@ public static class GatewayClient
         if (string.IsNullOrWhiteSpace(model))
             model = isThesys ? DefaultGatewayModel : DefaultOpenAiModel;
 
-        var payload = new
+        var messages = new List<object>
         {
-            model,
-            stream = true,
-            messages = new[]
-            {
-                new { role = "system", content = SystemPrompt },
-                new { role = "user", content = userPrompt }
-            }
+            new { role = "system", content = SystemPrompt },
+            new { role = "user", content = userPrompt }
         };
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-
-        using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!resp.IsSuccessStatusCode)
-        {
-            var errBody = await resp.Content.ReadAsStringAsync(ct);
-            var errMsg = TryExtractErrorMessage(errBody) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
-            throw new InvalidOperationException(errMsg);
-        }
-
-        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-        using var reader = new StreamReader(stream);
-
-        while (!reader.EndOfStream && !ct.IsCancellationRequested)
-        {
-            var line = await reader.ReadLineAsync(ct);
-            if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:", StringComparison.Ordinal))
-                continue;
-
-            var data = line.Substring(5).Trim();
-            if (data == "[DONE]") break;
-
-            string? streamErrorMessage = null;
-            try
+        var tools = isThesys
+            ? new object[]
             {
-                using var doc = JsonDocument.Parse(data);
-                if (doc.RootElement.TryGetProperty("error", out var errElem))
+                new
                 {
-                    if (errElem.TryGetProperty("message", out var msgElem) && msgElem.ValueKind == JsonValueKind.String)
-                        streamErrorMessage = msgElem.GetString();
-                    else
-                        streamErrorMessage = errElem.GetRawText();
-                }
-                else if (doc.RootElement.TryGetProperty("choices", out var choices)
-                    && choices.GetArrayLength() > 0)
-                {
-                    var choice = choices[0];
-                    if (choice.TryGetProperty("delta", out var delta)
-                        && delta.TryGetProperty("content", out var content)
-                        && content.ValueKind == JsonValueKind.String)
+                    type = "function",
+                    function = new
                     {
-                        var text = content.GetString();
-                        if (!string.IsNullOrEmpty(text))
+                        name = "search_images",
+                        description = "Search the web for real photo URLs to display inside Image(src, alt, height) components.",
+                        parameters = new
                         {
-                            onChunk(text);
+                            type = "object",
+                            properties = new
+                            {
+                                query = new { type = "string", description = "Descriptive image search query" },
+                                num_results = new { type = "integer", description = "Number of images to return (1-8)" }
+                            },
+                            required = new[] { "query" }
                         }
                     }
                 }
             }
-            catch (JsonException)
+            : null;
+
+        for (var round = 0; round < 3; round++)
+        {
+            var payload = new Dictionary<string, object?>
             {
-                // Ignore partial/malformed SSE keepalive frames
+                ["model"] = model,
+                ["stream"] = true,
+                ["messages"] = messages
+            };
+            if (tools != null)
+            {
+                payload["tools"] = tools;
             }
 
-            if (!string.IsNullOrWhiteSpace(streamErrorMessage))
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
             {
-                throw new InvalidOperationException(streamErrorMessage);
+                var errBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var errMsg = TryExtractErrorMessage(errBody) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+                throw new InvalidOperationException(errMsg);
             }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var reader = new StreamReader(stream);
+
+            var assistantText = new StringBuilder();
+            var toolCalls = new SortedDictionary<int, ToolCallAccumulator>();
+
+            string? line;
+            while (!ct.IsCancellationRequested && (line = await reader.ReadLineAsync(ct).ConfigureAwait(false)) != null)
+            {
+                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:", StringComparison.Ordinal))
+                    continue;
+
+                var data = line.Substring(5).Trim();
+                if (data == "[DONE]") break;
+
+                string? streamErrorMessage = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(data);
+                    if (doc.RootElement.TryGetProperty("error", out var errElem))
+                    {
+                        if (errElem.TryGetProperty("message", out var msgElem) && msgElem.ValueKind == JsonValueKind.String)
+                            streamErrorMessage = msgElem.GetString();
+                        else
+                            streamErrorMessage = errElem.GetRawText();
+                    }
+                    else if (doc.RootElement.TryGetProperty("choices", out var choices)
+                        && choices.GetArrayLength() > 0)
+                    {
+                        var choice = choices[0];
+                        if (choice.TryGetProperty("delta", out var delta))
+                        {
+                            if (delta.TryGetProperty("content", out var content)
+                                && content.ValueKind == JsonValueKind.String)
+                            {
+                                var text = content.GetString();
+                                if (!string.IsNullOrEmpty(text))
+                                {
+                                    assistantText.Append(text);
+                                    onChunk(text);
+                                }
+                            }
+
+                            if (delta.TryGetProperty("tool_calls", out var tcArr)
+                                && tcArr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var tc in tcArr.EnumerateArray())
+                                {
+                                    var idx = tc.TryGetProperty("index", out var idxEl) && idxEl.TryGetInt32(out var i) ? i : 0;
+                                    if (!toolCalls.TryGetValue(idx, out var acc))
+                                    {
+                                        acc = new ToolCallAccumulator();
+                                        toolCalls[idx] = acc;
+                                    }
+
+                                    if (tc.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String)
+                                    {
+                                        acc.Id = idEl.GetString() ?? acc.Id;
+                                    }
+
+                                    if (tc.TryGetProperty("function", out var fnEl))
+                                    {
+                                        if (fnEl.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
+                                            acc.Name += nameEl.GetString();
+                                        if (fnEl.TryGetProperty("arguments", out var argsEl) && argsEl.ValueKind == JsonValueKind.String)
+                                            acc.Arguments.Append(argsEl.GetString());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Ignore partial/malformed SSE keepalive frames
+                }
+
+                if (!string.IsNullOrWhiteSpace(streamErrorMessage))
+                {
+                    throw new InvalidOperationException(streamErrorMessage);
+                }
+            }
+
+            if (toolCalls.Count == 0)
+            {
+                break;
+            }
+
+            var assistantToolCallsPayload = toolCalls.Values.Select(tc => new
+            {
+                id = string.IsNullOrWhiteSpace(tc.Id) ? $"call_{Guid.NewGuid():N}" : tc.Id,
+                type = "function",
+                function = new
+                {
+                    name = tc.Name,
+                    arguments = tc.Arguments.ToString()
+                }
+            }).ToArray();
+
+            messages.Add(new
+            {
+                role = "assistant",
+                content = assistantText.Length > 0 ? assistantText.ToString() : null,
+                tool_calls = assistantToolCallsPayload
+            });
+
+            for (var ti = 0; ti < assistantToolCallsPayload.Length; ti++)
+            {
+                var tc = assistantToolCallsPayload[ti];
+                string resultJson;
+                if (tc.function.name == "search_images")
+                {
+                    resultJson = await ExecuteImageSearchAsync(thesysKey!, tc.function.arguments, onStatus, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    resultJson = JsonSerializer.Serialize(new { error = $"Unknown tool: {tc.function.name}" });
+                }
+
+                messages.Add(new
+                {
+                    role = "tool",
+                    tool_call_id = tc.id,
+                    content = resultJson
+                });
+            }
+
+            onStatus?.Invoke("Generating UI with images...");
+        }
+    }
+
+    private static async Task<string> ExecuteImageSearchAsync(
+        string thesysKey,
+        string argumentsJson,
+        Action<string>? onStatus,
+        CancellationToken ct)
+    {
+        var query = string.Empty;
+        var numResults = 5;
+
+        try
+        {
+            using var argsDoc = JsonDocument.Parse(argumentsJson);
+            if (argsDoc.RootElement.TryGetProperty("query", out var qEl) && qEl.ValueKind == JsonValueKind.String)
+                query = qEl.GetString() ?? string.Empty;
+            if (argsDoc.RootElement.TryGetProperty("num_results", out var nEl) && nEl.TryGetInt32(out var n))
+                numResults = Math.Clamp(n, 1, 8);
+        }
+        catch (JsonException)
+        {
+        }
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return JsonSerializer.Serialize(new { error = "Missing query" });
+        }
+
+        onStatus?.Invoke($"Searching images: \"{query}\"...");
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, SearchImagesUrl);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", thesysKey);
+        req.Content = new StringContent(
+            JsonSerializer.Serialize(new { query, num_results = numResults }),
+            Encoding.UTF8,
+            "application/json");
+
+        using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
+        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errMsg = TryExtractErrorMessage(body) ?? $"HTTP {(int)resp.StatusCode}";
+            return JsonSerializer.Serialize(new { error = errMsg });
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var compact = new List<object>();
+            if (doc.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in results.EnumerateArray())
+                {
+                    compact.Add(new
+                    {
+                        title = item.TryGetProperty("title", out var t) ? t.GetString() : null,
+                        image_url = item.TryGetProperty("image_url", out var u) ? u.GetString() : null,
+                        thumbnail_url = item.TryGetProperty("thumbnail_url", out var th) ? th.GetString() : null,
+                        source = item.TryGetProperty("source", out var s) ? s.GetString() : null
+                    });
+                }
+            }
+            return JsonSerializer.Serialize(compact);
+        }
+        catch (JsonException)
+        {
+            return body;
         }
     }
 

@@ -56,6 +56,8 @@ public class MainWindow : Window
     private readonly StringBuilder _livePendingChunks = new();
     private readonly StringBuilder _liveFullSource = new();
     private CancellationTokenSource? _liveCts;
+    private DateTime _liveStartedUtc;
+    private string? _liveStatusDetail;
 
     private DemoScenario _activeScenario = DemoScenarios.All[0];
     private bool _liveMode;
@@ -114,7 +116,7 @@ public class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
-                Text = "59/59 OpenUI 1.0 Spec • 33 Controls • Skia GPU",
+                Text = "59/59 OpenUI 1.0 Spec • 34 Controls • Skia GPU",
                 FontSize = 11,
                 FontWeight = FontWeight.SemiBold
             }
@@ -273,7 +275,8 @@ public class MainWindow : Window
             ("Cluster Dashboard", "Build a cloud cluster dashboard with 3 KPI metrics, a bar chart, and a service health table"),
             ("Incident Triage", "Build an incident triage form with title Input, severity Select, escalation Toggle, and Submit Button"),
             ("SaaS Analytics", "Build a quarterly SaaS analytics view with a LineChart, a PieChart breakdown, and summary Metrics"),
-            ("Diagnostics Tabs", "Build a tabbed system diagnostics panel with Tabs for Overview, Alerts Callouts, and Resource ProgressBars")
+            ("Diagnostics Tabs", "Build a tabbed system diagnostics panel with Tabs for Overview, Alerts Callouts, and Resource ProgressBars"),
+            ("Photo Gallery", "Build a showcase page for Punch the viral Japanese monkey with real photos, story tabs, and viral stats")
         };
 
         var presetWrap = new WrapPanel
@@ -700,7 +703,15 @@ public class MainWindow : Window
         string batch;
         lock (_liveChunkLock)
         {
-            if (_livePendingChunks.Length == 0) return;
+            if (_livePendingChunks.Length == 0)
+            {
+                if (_liveFullSource.Length == 0 && _liveCts != null)
+                {
+                    var label = _liveStatusDetail ?? "Waiting for first token";
+                    _statusText.Text = $"{label} ({(DateTime.UtcNow - _liveStartedUtc).TotalSeconds:0.0}s)...";
+                }
+                return;
+            }
             batch = _livePendingChunks.ToString();
             _livePendingChunks.Clear();
         }
@@ -731,8 +742,10 @@ public class MainWindow : Window
         lock (_liveChunkLock)
         {
             _livePendingChunks.Clear();
+            _liveStatusDetail = null;
         }
         _liveFullSource.Clear();
+        _liveStartedUtc = DateTime.UtcNow;
 
         _liveSendBtn.IsEnabled = false;
         foreach (var chip in _livePresetButtons) chip.IsEnabled = false;
@@ -743,13 +756,19 @@ public class MainWindow : Window
 
         try
         {
-            await GatewayClient.StreamAsync(prompt, chunk =>
+            await Task.Run(() => GatewayClient.StreamAsync(prompt, chunk =>
             {
                 lock (_liveChunkLock)
                 {
                     _livePendingChunks.Append(chunk);
                 }
-            }, ct);
+            }, ct, status =>
+            {
+                lock (_liveChunkLock)
+                {
+                    _liveStatusDetail = status;
+                }
+            }), ct);
 
             _liveFlushTimer.Stop();
             FlushLiveChunks();

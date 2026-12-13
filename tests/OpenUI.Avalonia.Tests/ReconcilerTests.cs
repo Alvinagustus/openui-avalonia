@@ -277,4 +277,21 @@ public class ReconcilerTests
         Assert.NotNull(renderer.RenderedRoot);
         Assert.NotNull(FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Live"));
     }
+
+    [AvaloniaFact]
+    public void Image_Component_Reconciles_With_Caption_And_Height()
+    {
+        var renderer = new OpenUIRenderer();
+        var program = """
+            root = Stack([pic])
+            pic = Image("https://example.com/punch.jpg", "Punch the monkey", 240)
+            """;
+        renderer.LoadProgram(program);
+
+        Assert.Empty(renderer.Errors);
+        var img = FindDescendant<global::Avalonia.Controls.Image>(renderer.RenderedRoot);
+        Assert.NotNull(img);
+        var caption = FindDescendant<TextBlock>(renderer.RenderedRoot, t => t.Text == "Punch the monkey");
+        Assert.NotNull(caption);
+    }
 }

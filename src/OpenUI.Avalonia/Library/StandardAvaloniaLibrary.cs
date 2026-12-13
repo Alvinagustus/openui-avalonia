@@ -75,6 +75,10 @@ public static class StandardAvaloniaLibrary
             .Component("CodeBlock", c => c
                 .Prop("code", PropKind.String, required: true)
                 .Prop("language", PropKind.String))
+            .Component("Image", c => c
+                .Prop("src", PropKind.String, required: true)
+                .Prop("alt", PropKind.String)
+                .Prop("height", PropKind.Number))
             .Component("Table", c => c
                 .Prop("columns", PropKind.ComponentArray, required: true)
                 .Prop("rows", PropKind.Array, required: true))
@@ -170,6 +174,7 @@ public static class StandardAvaloniaLibrary
             .Register(new ProgressBarAdapter("ProgressBar"))
             .Register(new ProgressBarAdapter("Progress"))
             .Register(new CodeBlockAdapter())
+            .Register(new ImageAdapter())
             .Register(new TableAdapter())
             .Register(new ColAdapter())
             .Register(new ButtonAdapter())
