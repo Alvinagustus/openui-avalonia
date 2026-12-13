@@ -14,9 +14,33 @@ public class ConformanceTests
 {
     private readonly ITestOutputHelper _output;
 
-    private static string FixturesRoot =>
-        Environment.GetEnvironmentVariable("OPENUI_FIXTURES")
-        ?? @"e:\Hackathon\OpenUI\hackathon-ops\burn-the-chat-avalonia\openui-spec\spec\fixtures\1.0";
+    private static string FixturesRoot => ResolveFixturesRoot();
+
+    private static string ResolveFixturesRoot()
+    {
+        var env = Environment.GetEnvironmentVariable("OPENUI_FIXTURES");
+        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env))
+            return env;
+
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            var current = new DirectoryInfo(start);
+            for (var i = 0; i <= 6 && current != null; i++)
+            {
+                var direct = Path.Combine(current.FullName, "fixtures", "1.0");
+                if (File.Exists(Path.Combine(direct, "library.json")))
+                    return direct;
+
+                var repoRel = Path.Combine(current.FullName, "tests", "OpenUI.Lang.Tests", "fixtures", "1.0");
+                if (File.Exists(Path.Combine(repoRel, "library.json")))
+                    return repoRel;
+
+                current = current.Parent;
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate OpenUI 1.0 conformance fixtures (fixtures/1.0/library.json). Set OPENUI_FIXTURES if running outside the repository.");
+    }
 
     private static LibrarySpec LoadTestLibrary()
     {
