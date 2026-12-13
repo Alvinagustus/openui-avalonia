@@ -4,5 +4,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>11</LangVersion>
+    <PackageId>OpenUI.Lang</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Alvinagustus</Authors>
+    <Description>Zero-dependency C# OpenUI Lang parser, streaming evaluator, and reactive runtime.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/Alvinagustus/openui-avalonia</RepositoryUrl>
   </PropertyGroup>
 </Project>

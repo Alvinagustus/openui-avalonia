@@ -156,7 +156,9 @@ renderer.EndStream();
 
 ---
 
-## Supported Components (68 Built-in)
+## Supported Components (68 Built-in Definitions)
+
+Includes primary native controls, Skia charts, sub-items (`Col`, `Series`, `SelectItem`, `RadioItem`, `TabItem`), and standard OpenUI compatibility aliases (`Separator`, `Stat`, `Badge`, `Alert`, `Progress`, `ImageBlock`, `Markdown`, `SectionBlock`, `SectionItem`).
 
 | Category | Components |
 | --- | --- |

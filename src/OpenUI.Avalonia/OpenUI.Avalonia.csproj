@@ -4,6 +4,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>11</LangVersion>
+    <PackageId>OpenUI.Avalonia</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Alvinagustus</Authors>
+    <Description>Native Skia GPU-accelerated streaming OpenUI Lang renderer for Avalonia UI.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/Alvinagustus/openui-avalonia</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>

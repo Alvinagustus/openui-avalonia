@@ -326,9 +326,23 @@ public sealed class OpenUIRuntime
 
         if (runQueries && !_isStreaming && ToolProvider != null)
         {
-            RunQueriesAsync().GetAwaiter().GetResult();
-            res = _evaluator.Evaluate(_lastParse, _isStreaming, _stateStore, _queryResults, _mutationResults);
-            _lastEval = res;
+            var queryTask = RunQueriesAsync();
+            if (queryTask.IsCompleted)
+            {
+                queryTask.GetAwaiter().GetResult();
+                res = _evaluator.Evaluate(_lastParse, _isStreaming, _stateStore, _queryResults, _mutationResults);
+                _lastEval = res;
+            }
+            else if (SynchronizationContext.Current is { } syncCtx)
+            {
+                _ = CompleteQueriesOnContextAsync(queryTask, syncCtx);
+            }
+            else
+            {
+                queryTask.GetAwaiter().GetResult();
+                res = _evaluator.Evaluate(_lastParse, _isStreaming, _stateStore, _queryResults, _mutationResults);
+                _lastEval = res;
+            }
         }
 
         StateChanged?.Invoke(res);
@@ -358,8 +372,21 @@ public sealed class OpenUIRuntime
 
         try
         {
-            var result = await ToolProvider.InvokeAsync(toolName, argsVal);
+            var result = await ToolProvider.InvokeAsync(toolName, argsVal).ConfigureAwait(false);
             _queryResults[st.Name] = result;
+        }
+        catch
+        {
+            // Keep defaults or last good data
+        }
+    }
+
+    private async Task CompleteQueriesOnContextAsync(Task queryTask, SynchronizationContext syncCtx)
+    {
+        try
+        {
+            await queryTask.ConfigureAwait(false);
+            syncCtx.Post(_ => ReEvaluate(runQueries: false), null);
         }
         catch
         {
@@ -390,7 +417,7 @@ public sealed class OpenUIRuntime
 
         try
         {
-            var data = await ToolProvider.InvokeAsync(toolName, argsVal);
+            var data = await ToolProvider.InvokeAsync(toolName, argsVal).ConfigureAwait(false);
             _mutationResults[st.Name] = new OpenUIObject(new Dictionary<string, OpenUIValue>
             {
                 ["status"] = new OpenUIString("success"),
@@ -431,30 +458,7 @@ public sealed class OpenUIRuntime
     private OpenUIValue EvalQuickValue(ExprNode expr)
     {
         if (_lastParse == null) return OpenUIValue.Null;
-        // Evaluate expression in current runtime context using a synthetic wrapper
-        var tempStmts = new List<StatementNode>(_lastParse.Statements)
-        {
-            new StatementNode("__eval_tmp", StatementKind.Value, expr, string.Empty)
-        };
-        var res = _evaluator.Evaluate(
-            new ParseProgramResult { Statements = tempStmts, Incomplete = false, HadText = true },
-            isStreaming: false,
-            _stateStore,
-            _queryResults,
-            _mutationResults);
-
-        // Quick direct evaluation for object/literal
-        return expr switch
-        {
-            ObjectExpr o => new OpenUIObject(o.Entries.ToDictionary(e => e.Key, e => EvalQuickValue(e.Value))),
-            ArrayExpr a => new OpenUIArray(a.Elements.Select(EvalQuickValue).ToList()),
-            StringLiteralExpr s => new OpenUIString(s.Value),
-            NumberLiteralExpr n => new OpenUINumber(n.Value),
-            BoolLiteralExpr b => OpenUIBool.From(b.Value),
-            NullLiteralExpr => OpenUIValue.Null,
-            ReferenceExpr r when r.Name.StartsWith('$') => _stateStore.TryGetValue(r.Name, out var sv) ? sv : OpenUIValue.Null,
-            _ => OpenUIValue.Null
-        };
+        return _evaluator.EvaluateExpression(expr, _lastParse, _stateStore, _queryResults, _mutationResults);
     }
 
     private void EmitHostEvent(string type, string humanFriendlyMessage, JsonObject? pObj, string? formName)

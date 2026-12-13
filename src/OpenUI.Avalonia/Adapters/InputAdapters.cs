@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -27,33 +26,7 @@ internal sealed class TextBindingState
 internal static class ValidationHelper
 {
     public static string? Validate(OpenUIObject? rules, string value)
-    {
-        if (rules == null) return null;
-
-        if (rules.Properties.TryGetValue("required", out var req) && req.ToBoolean() && string.IsNullOrWhiteSpace(value))
-            return "This field is required.";
-
-        if (rules.Properties.TryGetValue("minLength", out var minL) && minL is OpenUINumber minNum && value.Length < (int)minNum.Value)
-            return $"Must be at least {(int)minNum.Value} characters.";
-
-        if (rules.Properties.TryGetValue("maxLength", out var maxL) && maxL is OpenUINumber maxNum && value.Length > (int)maxNum.Value)
-            return $"Must be at most {(int)maxNum.Value} characters.";
-
-        if (rules.Properties.TryGetValue("email", out var em) && em.ToBoolean() && !string.IsNullOrEmpty(value))
-        {
-            if (!Regex.IsMatch(value, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
-                return "Enter a valid email address.";
-        }
-
-        if (rules.Properties.TryGetValue("pattern", out var pat) && !string.IsNullOrEmpty(value))
-        {
-            var pStr = pat.ToDisplayString();
-            if (!string.IsNullOrEmpty(pStr) && !Regex.IsMatch(value, pStr))
-                return "Value does not match required format.";
-        }
-
-        return null;
-    }
+        => OpenUI.Lang.Evaluation.Validator.Validate(new OpenUIString(value), rules);
 
     public static void ApplyError(TextBindingState state, string value)
     {

@@ -292,6 +292,34 @@ public sealed class Evaluator
         return val;
     }
 
+    /// <summary>
+    /// Evaluates a single expression in the context of a parsed program and runtime stores.
+    /// </summary>
+    public OpenUIValue EvaluateExpression(
+        ExprNode expr,
+        ParseProgramResult program,
+        IReadOnlyDictionary<string, OpenUIValue>? stateOverrides = null,
+        IReadOnlyDictionary<string, OpenUIValue>? queryResults = null,
+        IReadOnlyDictionary<string, OpenUIValue>? mutationResults = null)
+    {
+        var stmtMap = new Dictionary<string, StatementNode>(StringComparer.Ordinal);
+        foreach (var st in program.Statements) stmtMap[st.Name] = st;
+
+        var stateStore = new Dictionary<string, OpenUIValue>(StringComparer.Ordinal);
+        if (stateOverrides != null)
+        {
+            foreach (var kv in stateOverrides) stateStore[kv.Key] = kv.Value;
+        }
+
+        var errors = new List<OpenUIError>();
+        var unresolved = new HashSet<string>(StringComparer.Ordinal);
+        var ctx = new EvalContext(
+            stmtMap, stateStore, queryResults, mutationResults,
+            errors, unresolved, isStreaming: false, inStateDefault: false);
+
+        return EvalExpr(expr, ctx, "__expr", isValuePos: true, new HashSet<string>(StringComparer.Ordinal));
+    }
+
     private OpenUIValue EvalExpr(
         ExprNode expr,
         EvalContext ctx,
